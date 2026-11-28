@@ -15,12 +15,14 @@
 
 ## 导入与转换
 
+《饥荒：联机版》动画包和 Spriter SCML 工程均可通过影舞与 Spine 通用格式（JSON + `.atlas` + 贴图）双向转换。导入 Spriter `.scml` 和配套贴图后，可以直接在影舞里编译成游戏动画 ZIP。
+
 | 格式 | 支持范围 |
 | --- | --- |
 | Spine | 导入 3.8 / 4.x JSON 和受支持的 `.skel`，搭配 atlas 与贴图。导出 3.8.75 或 4.2.0 JSON、atlas 和贴图。 |
 | Spriter / DragonBones | 导入 Spriter SCML 和 DragonBones JSON。Spriter SCML 可导出，支持把网格烘焙成精灵。 |
-| 饥荒联机版 | 导入动画 ZIP、未加密 DYN，或分批补齐 `anim.bin`、`build.bin` 和 `.tex`。可先编辑已有动作与素材，在可用 Build 之间切换，并导出游戏动画 ZIP。 |
-| 图片与矢量素材 | 支持拖入 PNG、JPEG、WebP、GIF、分层 PSD 和 SVG。AI、PDF 支持部分矢量内容。兼容的 CDR 文件可整图导入或按对象拆分。 |
+| 饥荒联机版 | 可直接导入动画 ZIP、未加密 DYN，或分批补齐 `anim.bin`、`build.bin` 和 `.tex`。可先编辑已有动作与素材，在可用 Build 之间切换，并重新编译成包含 `anim.bin`、`build.bin` 和 `atlas-*.tex` 的游戏动画 ZIP。 |
+| 矢量图与位图 | 直接把 SVG 矢量图、PNG、JPEG、WebP、GIF 位图或分层 PSD 拖入窗口即可导入。AI、PDF 支持部分矢量内容。兼容的 CDR 文件可整图导入或按对象拆分。 |
 | Flash / Animate | FLA/XFL 支持读取位图实例和关键帧。可从部分 SWF 提取内嵌位图。 |
 
 原生 `.ossa.json` 工程可一并保存动画和贴图。格式版本及可转换的对象类型会影响保真度。[格式与坐标约定](docs/FORMATS.md)
