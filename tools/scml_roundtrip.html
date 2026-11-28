@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>SCML 往返精度测试</title>
+<style>
+  body { background:#141518; color:#d8dbe0; font:12px "Segoe UI","Microsoft YaHei",sans-serif; padding:16px; }
+  h3 { color:#f2d6a2; font-weight:500; }
+  pre { background:#1b1d21; border:1px solid #333; padding:10px; line-height:1.6; }
+  .ok { color:#6bc07a; } .warn { color:#e8a33d; } .err { color:#e06767; }
+</style>
+</head>
+<body>
+<h3>SCML 导出 → 再导入 精度测试（纯区域工程）</h3>
+<pre id="out">运行中…</pre>
+<script type="module">
+import { exportScml, importScml } from '../src/core/scml.js'
+import { createEmptyDoc } from '../src/core/spine.js'
+import { Skeleton } from '../src/core/skeleton.js'
+import { Assets } from '../src/core/assets.js'
+
+const out = document.getElementById('out')
+const log = []
+const assets = new Assets()
+
+// 用一张程序生成的贴图当作 3 个区域（避免依赖样例）
+function makePage(w, h, color) {
+  const c = document.createElement('canvas')
+  c.width = w; c.height = h
+  const ctx = c.getContext('2d')
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, w, h)
+  ctx.fillStyle = '#000'
+  ctx.font = 'bold 16px sans-serif'
+  ctx.fillText('R', 8, 22)
+  return c
+}
+const page = makePage(256, 256, '#c96a4a')
+assets.addAtlas([
+  '', 'page.png', 'size: 256,256', 'format: RGBA8888', 'filter: Linear,Linear', 'repeat: none',
+  'head', '  rotate: false', '  xy: 2, 2', '  size: 100, 90', '  orig: 100, 90', '  offset: 0, 0', '  index: -1',
+  'hand', '  rotate: false', '  xy: 106, 2', '  size: 60, 50', '  orig: 60, 50', '  offset: 0, 0', '  index: -1',
+  'body', '  rotate: false', '  xy: 2, 96', '  size: 120, 140', '  orig: 120, 140', '  offset: 0, 0', '  index: -1',
+].join('\n'), { 'page.png': { image: page, width: 256, height: 256 } })
+
+// 构造工程：骨骼 + 3 个区域附件 + 一段动画
+const doc = createEmptyDoc(400, 400)
+doc.bones.push({ name: 'arm', parent: 'root', x: 30, y: 40, rotation: 25, length: 80 })
+doc.bones.push({ name: 'hand', parent: 'arm', x: 70, y: 0, rotation: -35, length: 40 })
+doc.slots = []
+doc.skins = [{ name: 'default', attachments: {} }]
+const mk = (slotName, boneName, region, x, y, rot, sx = 1) => {
+  const r = assets.findRegion(region)
+  doc.slots.push({ name: slotName, bone: boneName, attachment: slotName })
+  doc.skins[0].attachments[slotName] = {
+    [slotName]: { type: 'region', path: region, x, y, rotation: rot, width: r.originalWidth, height: r.originalHeight, scaleX: sx, scaleY: 1 },
+  }
+}
+mk('body art', 'root', 'body', 100, 120, 0)
+mk('arm art', 'arm', 'head', 10, 5, 15, 1.2)
+mk('hand art', 'hand', 'hand', 0, 3, -10)
+doc.animations.wave = {
+  duration: 1,
+  bones: {
+    arm: { rotate: [{ time: 0, angle: 0 }, { time: 1, angle: 35 }], translate: [{ time: 0, x: 0, y: 0 }, { time: 1, x: 10, y: -6 }] },
+    hand: { rotate: [{ time: 0, angle: 0 }, { time: 1, angle: -50 }] },
+  },
+  slots: { 'arm art': { color: [{ time: 0, color: 'ffffffff' }, { time: 1, color: 'ffffff80' }] } },
+}
+
+const res = exportScml(doc, assets, { duration: 1 })
+log.push(`导出 SCML：${res.text.length} 字节，贴图 ${res.textures.length} 张`)
+const images = new Map()
+for (const t of res.textures) {
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(t.crop.w)); c.height = Math.max(1, Math.round(t.crop.h))
+  c.getContext('2d').drawImage(t.image, t.crop.x, t.crop.y, t.crop.w, t.crop.h, 0, 0, c.width, c.height)
+  const bmp = await createImageBitmap(c)
+  images.set(t.name, { image: bmp, width: c.width, height: c.height })
+}
+const res2 = await importScml(res.text, images, 'rt')
+const s1 = new Skeleton(doc), s2 = new Skeleton(res2.doc)
+
+const box = (sk, t) => {
+  sk.applyAnimationAtTime('wave', t)
+  const m = new Map()
+  for (const slot of sk.slots) {
+    const att = sk.currentAttachment(slot)
+    if (!att) continue
+    const v = sk.computeWorldVertices(slot, att, null)
+    const a = [1e9, 1e9, -1e9, -1e9]
+    for (let i = 0; i < v.length; i += 2) {
+      a[0] = Math.min(a[0], v[i]); a[1] = Math.min(a[1], v[i + 1])
+      a[2] = Math.max(a[2], v[i]); a[3] = Math.max(a[3], v[i + 1])
+    }
+    m.set(slot.name, a)
+  }
+  return m
+}
+
+let worst = 0
+for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+  const b1 = box(s1, t), b2 = box(s2, t)
+  const rows = []
+  for (const [k, A] of b1) {
+    const B = b2.get(k)
+    const d = B ? Math.max(...[0, 1, 2, 3].map((i) => Math.abs(B[i] - A[i]))) : Infinity
+    worst = Math.max(worst, d)
+    rows.push(`${k}=${d.toFixed(3)}`)
+  }
+  log.push(`t=${t.toFixed(2)}  最大偏差(px): ${rows.join('  ')}`)
+}
+log.push('')
+log.push(`所有采样点最大偏差：${worst.toFixed(3)} px  ${worst < 1 ? '（关键帧处应为 0，中间帧小于 1px）' : '（偏大，需要检查）'}`)
+log.push(`导入后：骨骼 ${res2.doc.bones.length}，插槽 ${res2.doc.slots.length}，动画 ${Object.keys(res2.doc.animations).length}`)
+out.innerHTML = log.map((l) => `<span class="${l.includes('最大偏差：') ? (worst < 1 ? 'ok' : 'err') : ''}">${l}</span>`).join('\n')
+window.__scmlRoundtrip = { worst, bones: res2.doc.bones.length, animations: Object.keys(res2.doc.animations) }
+</script>
+</body>
+</html>

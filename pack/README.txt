@@ -1,0 +1,28 @@
+影舞 0.3.14 · Windows 便携版
+=====================
+
+影舞.exe 使用内置 Node.js 运行本地编辑服务，在 Edge WebView2 窗口中显示。请将三个 WebView2 DLL 与影舞.exe 保留在同一目录。需要 Windows 10 或 11 x64 和 Microsoft Edge WebView2 Runtime。
+
+animcli.exe 内置命令行、无头宿主和 MCP，使用调用者当前目录解析命令中的相对路径。为无头渲染安装 Microsoft Edge。MCP 客户端可以把 animcli.exe 作为 command，将 mcp 作为唯一参数。
+
+「文件」菜单中的「纸盒信使」和「潮汐灯笼」为原创骨骼动画模板，按 CC0 1.0 提供。内嵌许可说明位于 samples/LICENSE.md。
+
+🌐 界面语言。支持简体中文、English、日本語和 Русский。CLI 帮助示例：animcli --help --lang zh-CN
+🌐 Select the interface language in the top bar. CLI help: animcli --help --lang en
+🌐 上部バーで表示言語を変更できます。CLI ヘルプ：animcli --help --lang ja
+🌐 Выберите язык интерфейса на верхней панели. Справка CLI: animcli --help --lang ru
+
+运行时按内嵌应用和 Node.js 的 SHA-256 标识解压至 %LOCALAPPDATA%\OSSA\Desktop 或 %LOCALAPPDATA%\OSSA\CLI。桌面启动日志在 Desktop\OSSA-launcher.log。OSSA_RUNTIME_DIR 可指定另一个绝对缓存目录。
+
+本地文件服务只访问批准的工作区。默认桌面项目目录为用户 Documents\OSSA Projects。OSSA_READ_ROOTS 与 OSSA_WRITE_ROOTS 可在启动前设置，多个绝对路径用分号分隔。拖放和系统文件选择器也可以打开用户选取的文件。
+
+node-LICENSE.txt 随内嵌 Node.js 分发。构建脚本生成的可执行文件未添加 Authenticode 签名。
+
+从源码构建
+----------
+
+运行 pack\build.ps1 构建桌面版，运行 pack\build-cli.ps1 构建命令行。两个脚本均接受 -OutDir 和 -Version。建议先输出到新的发布目录。
+
+使用 -NodeExe 或 OSSA_NODE 指定 Windows x64 Node.js 22+。若 Node.js 许可不在可执行文件的目录或上一级，使用 -NodeLicense 或 OSSA_NODE_LICENSE 指定对应的许可证文件。
+
+桌面版用 -WebView2Sdk 或 OSSA_WEBVIEW2_SDK 指向现有的 WebView2 SDK 目录。pack\fetch-webview2.ps1 只保留运行所需的三个 DLL 与许可文件。已有 SDK 压缩包时可传 -PackagePath 离线提取。

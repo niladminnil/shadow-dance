@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="200" viewBox="0 0 240 200">
+  <g id="body">
+    <rect id="torso" x="90" y="70" width="60" height="80" rx="12" fill="#c96a4a" stroke="#3a1d16" stroke-width="3"/>
+    <circle id="head" cx="120" cy="48" r="30" fill="#f0c9a0" stroke="#3a1d16" stroke-width="3"/>
+    <circle id="eye_l" cx="110" cy="44" r="4" fill="#1f2328"/>
+    <circle id="eye_r" cx="132" cy="44" r="4" fill="#1f2328"/>
+  </g>
+  <path id="arm" d="M150 84 C 180 90, 195 110, 200 140" stroke="#c96a4a" stroke-width="10" fill="none" stroke-linecap="round"/>
+  <polygon id="leg_l" points="100,150 112,150 108,190 96,190" fill="#3d4a5c"/>
+  <polygon id="leg_r" points="128,150 140,150 144,190 132,190" fill="#3d4a5c"/>
+</svg>

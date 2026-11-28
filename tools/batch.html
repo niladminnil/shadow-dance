@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>批量渲染验证</title>
+<style>
+  html, body { margin: 0; background: #141518; color: #ccc; font: 12px "Segoe UI", "Microsoft YaHei", sans-serif; }
+  #sheet { display: block; margin: 8px auto; border: 1px solid #333; }
+  #log { max-width: 1200px; margin: 8px auto 40px; font-family: Consolas, monospace; font-size: 11px; white-space: pre-wrap; }
+  #gl { position: absolute; left: -9999px; width: 240px; height: 200px; }
+  .err { color: #e06767; }
+  .ok { color: #6bc07a; }
+</style>
+</head>
+<body>
+<canvas id="sheet"></canvas>
+<div id="log"></div>
+<canvas id="gl"></canvas>
+<script type="module">
+import { normalizeDoc } from '../src/core/spine.js'
+import { Skeleton } from '../src/core/skeleton.js'
+import { Assets, imageFromUrl } from '../src/core/assets.js'
+import { Renderer } from '../src/render/renderer.js'
+
+const params = new URLSearchParams(location.search)
+const COUNT = parseInt(params.get('n') || '12', 10)
+const CELL_W = 240, CELL_H = 200, COLS = 6
+
+const manifest = await (await fetch('/tools/batch_manifest.json')).json()
+// 均匀抽样，覆盖不同骨架规模
+const picked = []
+const step = Math.max(1, Math.floor(manifest.length / COUNT))
+for (let i = 0; i < manifest.length && picked.length < COUNT; i += step) picked.push(manifest[i])
+
+const sheet = document.getElementById('sheet')
+const cols = Math.min(COLS, picked.length)
+const rows = Math.ceil(picked.length / cols)
+sheet.width = cols * CELL_W
+sheet.height = rows * CELL_H
+const sctx = sheet.getContext('2d')
+sctx.fillStyle = '#1b1d21'
+sctx.fillRect(0, 0, sheet.width, sheet.height)
+
+const glCanvas = document.getElementById('gl')
+const renderer = new Renderer(glCanvas)
+const results = []
+const log = []
+
+for (let i = 0; i < picked.length; i++) {
+  const item = picked[i]
+  const base = item.base.startsWith('/') ? item.base : '/' + item.base
+  const cellX = (i % cols) * CELL_W
+  const cellY = Math.floor(i / cols) * CELL_H
+  const rec = { dir: item.dir, bones: item.bones, slots: item.slots, anims: item.anims, ok: false }
+  try {
+    const json = await (await fetch(base + item.json)).json()
+    const doc = normalizeDoc(json)
+    const skel = new Skeleton(doc)
+    const assets = new Assets()
+    const atlasText = await (await fetch(base + item.atlas)).text()
+    const png = await imageFromUrl(base + item.png)
+    const parsed = assets.addAtlas(atlasText, { [item.png]: png })
+
+    // 附件纹理解析率
+    let attTotal = 0, attMiss = 0
+    for (const slot of skel.slots) {
+      const att = skel.currentAttachment(slot)
+      if (!att || att.type === 'boundingbox' || att.type === 'path' || att.type === 'clipping' || att.type === 'point') continue
+      attTotal++
+      if (!assets.resolve(att.path || att.__name)) attMiss++
+    }
+    // 采样检查
+    let nan = 0
+    const anims = Object.keys(skel.animations)
+    const probeAnims = [null, ...anims.slice(0, 2)]
+    for (const an of probeAnims) {
+      const dur = an ? (skel.animations[an].duration || 1) : 0
+      for (const t of an ? [0, dur * 0.5] : [0]) {
+        if (an) skel.applyAnimationAtTime(an, t); else skel.resetPose()
+        for (const slot of skel.slots) {
+          const att = skel.currentAttachment(slot)
+          if (!att) continue
+          const v = skel.computeWorldVertices(slot, att, null)
+          if (!v) continue
+          for (let k = 0; k < v.length; k++) if (!Number.isFinite(v[k])) nan++
+        }
+      }
+    }
+    // 重置到第一帧动画渲染
+    const anim = anims.includes('idle') ? 'idle' : anims.includes('attack') ? 'attack' : anims[0]
+    if (anim) skel.applyAnimationAtTime(anim, (skel.animations[anim].duration || 1) * 0.35)
+    else skel.resetPose()
+
+    const b = skel.computeBounds()
+    const cam = {
+      x: b.x + b.w / 2, y: b.y + b.h / 2,
+      zoom: Math.min(CELL_W / b.w, CELL_H / b.h) * 0.86,
+    }
+    renderer.begin(cam)
+    renderer.drawSkeleton(skel, assets, { showImages: true })
+    sctx.drawImage(glCanvas, 0, 0, glCanvas.width, glCanvas.height, cellX, cellY, CELL_W, CELL_H)
+    // 边框与标签
+    sctx.strokeStyle = '#3a3e44'
+    sctx.strokeRect(cellX + 0.5, cellY + 0.5, CELL_W - 1, CELL_H - 1)
+    sctx.fillStyle = 'rgba(0,0,0,.55)'
+    sctx.fillRect(cellX, cellY + CELL_H - 30, CELL_W, 30)
+    sctx.fillStyle = '#d8dbe0'
+    sctx.font = '11px "Segoe UI", sans-serif'
+    sctx.fillText(item.dir.slice(0, 30), cellX + 6, cellY + CELL_H - 18)
+    sctx.fillStyle = nan || attMiss ? '#e06767' : '#8b939c'
+    sctx.font = '10px Consolas, monospace'
+    sctx.fillText(`${item.bones}b ${item.slots}s ${item.anims}a  tex ${attTotal - attMiss}/${attTotal}${nan ? ' NaN:' + nan : ''}`, cellX + 6, cellY + CELL_H - 6)
+    rec.ok = !nan && attMiss === 0
+    rec.anim = anim
+    rec.attTotal = attTotal
+    rec.attMiss = attMiss
+    rec.nan = nan
+    rec.drawCalls = renderer.stats.drawCalls
+    rec.verts = renderer.stats.vertices
+    rec.regions = parsed.regions.length
+  } catch (e) {
+    rec.error = String(e && e.message || e)
+    sctx.fillStyle = '#2a1d1d'
+    sctx.fillRect(cellX, cellY, CELL_W, CELL_H)
+    sctx.fillStyle = '#e06767'
+    sctx.font = '11px Consolas, monospace'
+    const msg = (rec.error || '').slice(0, 40)
+    sctx.fillText(item.dir.slice(0, 28), cellX + 6, cellY + 40)
+    sctx.fillText(msg, cellX + 6, cellY + 58)
+    log.push(`FAIL ${item.dir}: ${rec.error}`)
+  }
+  results.push(rec)
+  log.push(`${rec.ok ? 'OK  ' : 'WARN'} ${rec.dir} bones=${rec.bones} slots=${rec.slots} anims=${rec.anims} tex=${(rec.attTotal || 0) - (rec.attMiss || 0)}/${rec.attTotal || 0}${rec.nan ? ' NaN=' + rec.nan : ''}${rec.error ? ' ERR=' + rec.error : ''}`)
+}
+
+document.getElementById('log').innerHTML =
+  `<b>${results.filter((r) => r.ok).length}/${results.length} 通过</b>\n` +
+  log.map((l) => `<span class="${l.startsWith('FAIL') || l.startsWith('WARN') ? 'err' : 'ok'}">${l.replace(/</g, '&lt;')}</span>`).join('\n')
+window.__batch = results
+document.title = `batch ${results.filter((r) => r.ok).length}/${results.length}`
+</script>
+</body>
+</html>

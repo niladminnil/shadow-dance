@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>影舞 · 冒烟测试</title>
+<style>
+  body { background:#141518; color:#d8dbe0; font:12px "Segoe UI","Microsoft YaHei",sans-serif; padding:16px 20px 60px; }
+  h2 { color:#f2d6a2; font-weight:500; margin:0 0 10px; }
+  .row { display:flex; gap:10px; padding:5px 8px; border-bottom:1px solid #26292e; align-items:flex-start; }
+  .tag { width:44px; text-align:center; border-radius:3px; font-weight:600; font-size:11px; padding:1px 0; }
+  .pass { background:#1f3a26; color:#7fd394; }
+  .fail { background:#3d1f1f; color:#e58a8a; }
+  .name { width:220px; color:#c9d1d9; }
+  .detail { flex:1; color:#8b939c; font-family:Consolas,monospace; font-size:11px; white-space:pre-wrap; }
+  #summary { position:fixed; left:0; right:0; bottom:0; padding:10px 20px; background:#1d2024; border-top:1px solid #333; font-size:13px; }
+  canvas#gl { position:absolute; left:-9999px; width:400px; height:300px; }
+</style>
+</head>
+<body>
+<h2>影舞 · 冒烟测试（导入 / 采样 / 导出 / 往返）</h2>
+<div id="list"></div>
+<div id="summary">运行中…</div>
+<canvas id="gl"></canvas>
+<script type="module">
+import { State } from '../src/editor/state.js'
+import { Renderer } from '../src/render/renderer.js'
+import { Assets, imageFromUrl } from '../src/core/assets.js'
+import { normalizeDoc, serializeDoc, animationDuration } from '../src/core/spine.js'
+import { exportScml, importScml } from '../src/core/scml.js'
+import { importSvg, importSvgAsImage, importSvgAsGroups } from '../src/core/svg.js'
+import { importFla } from '../src/core/fla.js'
+import { saveProject, openProjectFile, exportSpine, exportFrames, exportSpriteSheet, exportGif, atlasPagesFromAssets } from '../src/editor/io.js'
+import { unzip } from '../src/core/zip.js'
+
+const results = []
+const listEl = document.getElementById('list')
+
+function record(name, ok, detail) {
+  results.push({ name, ok, detail })
+  const row = document.createElement('div')
+  row.className = 'row'
+  row.innerHTML = `<span class="tag ${ok ? 'pass' : 'fail'}">${ok ? 'PASS' : 'FAIL'}</span>
+    <span class="name">${name}</span>
+    <span class="detail">${String(detail).replace(/</g, '&lt;')}</span>`
+  listEl.appendChild(row)
+  document.getElementById('summary').textContent =
+    `${results.filter((r) => r.ok).length} / ${results.length} 通过` + (results.length ? (results.some((r) => !r.ok) ? '（有失败）' : '（全部通过）') : '')
+}
+
+async function loadSpineUrl(url) {
+  const json = await (await fetch(url)).json()
+  const doc = normalizeDoc(json)
+  const state = new State()
+  const assets = new Assets()
+  const base = url.slice(0, url.lastIndexOf('/') + 1)
+  const name = url.slice(base.length).replace(/\.json.*$/, '')
+  const atlasText = await (await fetch(base + name + '.atlas')).text()
+  const png = await imageFromUrl(base + name + '.png')
+  assets.addAtlas(atlasText, { [name + '.png']: png })
+  state.loadDoc(doc, assets, { name })
+  return state
+}
+
+async function t(name, fn) {
+  const t0 = performance.now()
+  try {
+    const detail = await fn()
+    record(name, true, `${detail}  (${Math.round(performance.now() - t0)}ms)`)
+  } catch (e) {
+    record(name, false, `${e && e.message || e}`)
+    console.error(name, e)
+  }
+}
+
+const renderer = new Renderer(document.getElementById('gl'))
+const paperRobot = '/samples/paper-robot/paper-robot.json'
+
+// 1) Spine 导入 + 采样
+let spineState = null
+await t('导入 Spine 工程（纸盒信使）', async () => {
+  spineState = await loadSpineUrl(paperRobot)
+  const s = spineState.skel
+  if (s.bones.length !== 21 || s.slots.length !== 21) throw new Error(`骨骼/插槽数异常 ${s.bones.length}/${s.slots.length}`)
+  let nan = 0
+  for (const an of Object.keys(s.animations)) {
+    const d = s.animations[an].duration || 1
+    for (const f of [0, 0.33, 0.66, 1]) {
+      s.applyAnimationAtTime(an, d * f)
+      for (const slot of s.slots) {
+        const att = s.currentAttachment(slot)
+        if (!att) continue
+        const v = s.computeWorldVertices(slot, att, null)
+        if (!v) continue
+        for (let i = 0; i < v.length; i++) if (!Number.isFinite(v[i])) nan++
+      }
+    }
+  }
+  if (nan) throw new Error(`出现 ${nan} 个 NaN 顶点`)
+  return `${s.bones.length} 骨 / ${s.slots.length} 槽 / ${Object.keys(s.animations).length} 动画，4 个时间点 0 NaN`
+})
+
+// 2) Spine JSON 往返（字段级数量）
+await t('Spine JSON 3.8 往返', async () => {
+  if (!spineState) throw new Error('前一步未完成')
+  const out = serializeDoc(spineState.doc, { version: '3.8.75' })
+  const back = normalizeDoc(JSON.parse(JSON.stringify(out)))
+  const same = back.bones.length === spineState.doc.bones.length &&
+    back.slots.length === spineState.doc.slots.length &&
+    Object.keys(back.animations).length === Object.keys(spineState.doc.animations).length
+  if (!same) throw new Error('数量不一致')
+  const a = JSON.stringify(out).length
+  return `3.8.75 输出 ${(a / 1024).toFixed(0)} KB，骨骼/插槽/动画数量一致`
+})
+
+// 3) 工程保存 → 打开
+await t('工程保存 → 打开', async () => {
+  if (!spineState) throw new Error('前一步未完成')
+  const bones = spineState.doc.bones.length
+  const saved = await saveProject(spineState, { download: false })
+  const file = new File([saved.text], 'smoke.ossa.json', { type: 'application/json' })
+  await openProjectFile(spineState, file, renderer)
+  if (spineState.doc.bones.length !== bones) throw new Error('打开后骨骼数不对')
+  return `${(saved.text.length / 1024).toFixed(0)} KB 自包含工程，打开后 ${bones} 骨`
+})
+
+// 4) Spine 导出包（zip 校验）
+await t('Spine 导出包（zip）', async () => {
+  if (!spineState) throw new Error('前一步未完成')
+  const pack = await exportSpine(spineState, '3.8.75', { download: false })
+  const files = await unzip(pack.data)
+  const names = Object.keys(files)
+  const hasJson = names.some((n) => n.endsWith('.json'))
+  const hasAtlas = names.some((n) => n.endsWith('.atlas'))
+  const hasPng = names.some((n) => n.endsWith('.png'))
+  if (!hasJson || !hasAtlas || !hasPng) throw new Error('包内容不全：' + names.join(','))
+  return `${(pack.bytes / 1024).toFixed(0)} KB，文件：${names.join(' / ')}`
+})
+
+// 5) SCML 往返
+await t('SCML 导出 → 再导入', async () => {
+  const { createEmptyDoc } = await import('../src/core/spine.js')
+  const { Skeleton } = await import('../src/core/skeleton.js')
+  const assets = new Assets()
+  const c = document.createElement('canvas')
+  c.width = 256; c.height = 256
+  const ctx = c.getContext('2d')
+  ctx.fillStyle = '#c96a4a'; ctx.fillRect(0, 0, 256, 256)
+  assets.addAtlas(['', 'page.png', 'size: 256,256', 'format: RGBA8888', 'filter: Linear,Linear', 'repeat: none',
+    'body', '  rotate: false', '  xy: 2, 2', '  size: 120, 140', '  orig: 120, 140', '  offset: 0, 0', '  index: -1',
+    'head', '  rotate: false', '  xy: 130, 2', '  size: 80, 80', '  orig: 80, 80', '  offset: 0, 0', '  index: -1',
+  ].join('\n'), { 'page.png': { image: c, width: 256, height: 256 } })
+  const doc = createEmptyDoc(400, 400)
+  doc.bones.push({ name: 'arm', parent: 'root', x: 30, y: 40, rotation: 25, length: 80 })
+  doc.slots = []
+  doc.skins = [{ name: 'default', attachments: {} }]
+  for (const [slot, bone, region, x, y, rot] of [['body', 'root', 'body', 100, 120, 0], ['head', 'arm', 'head', 10, 5, 15]]) {
+    doc.slots.push({ name: slot, bone, attachment: slot })
+    doc.skins[0].attachments[slot] = { [slot]: { type: 'region', path: region, x, y, rotation: rot, width: region === 'body' ? 120 : 80, height: region === 'body' ? 140 : 80 } }
+  }
+  doc.animations.wave = { duration: 1, bones: { arm: { rotate: [{ time: 0, angle: 0 }, { time: 1, angle: 35 }] } } }
+  const res = exportScml(doc, assets, { duration: 1 })
+  const images = new Map()
+  for (const tex of res.textures) {
+    const cc = document.createElement('canvas')
+    cc.width = Math.round(tex.crop.w); cc.height = Math.round(tex.crop.h)
+    cc.getContext('2d').drawImage(tex.image, tex.crop.x, tex.crop.y, tex.crop.w, tex.crop.h, 0, 0, cc.width, cc.height)
+    images.set(tex.name, { image: await createImageBitmap(cc), width: cc.width, height: cc.height })
+  }
+  const res2 = await importScml(res.text, images, 'rt')
+  const s1 = new Skeleton(doc), s2 = new Skeleton(res2.doc)
+  const box = (sk, t) => {
+    sk.applyAnimationAtTime('wave', t)
+    const m = new Map()
+    for (const slot of sk.slots) {
+      const att = sk.currentAttachment(slot)
+      if (!att) continue
+      const v = sk.computeWorldVertices(slot, att, null)
+      let a = [1e9, 1e9, -1e9, -1e9]
+      for (let i = 0; i < v.length; i += 2) { a[0] = Math.min(a[0], v[i]); a[1] = Math.min(a[1], v[i + 1]); a[2] = Math.max(a[2], v[i]); a[3] = Math.max(a[3], v[i + 1]) }
+      m.set(slot.name, a)
+    }
+    return m
+  }
+  let worst = 0
+  for (const t of [0, 0.5, 1]) {
+    const b1 = box(s1, t), b2 = box(s2, t)
+    for (const [k, A] of b1) {
+      const B = b2.get(k)
+      if (!B) throw new Error('缺少插槽 ' + k)
+      worst = Math.max(worst, ...[0, 1, 2, 3].map((i) => Math.abs(B[i] - A[i])))
+    }
+  }
+  if (worst > 1) throw new Error(`往返偏差 ${worst.toFixed(2)}px 超过 1px`)
+  return `${res.text.length} 字节，3 个时间点最大偏差 ${worst.toFixed(3)}px`
+})
+
+// 6) SVG
+await t('SVG 导入', async () => {
+  const text = await (await fetch('/samples/test_figure.svg')).text()
+  const assets = new Assets()
+  const doc = await importSvgAsImage(text, 'figure', assets, {})
+  if (doc.slots.length !== 1) throw new Error(`插槽数 ${doc.slots.length} != 1`)
+  return `${doc.bones.length} 骨 / ${doc.slots.length} 槽 / ${assets.imageList.length} 贴图`
+})
+
+// 7) FLA
+await t('FLA 导入', async () => {
+  const buf = await (await fetch('/samples/test.fla')).arrayBuffer()
+  const res = await importFla(new Uint8Array(buf))
+  if (res.doc.slots.length !== 2) throw new Error(`插槽数 ${res.doc.slots.length} != 2`)
+  return `${res.doc.bones.length} 骨 / ${res.doc.slots.length} 槽 / ${Object.keys(res.doc.animations).length} 动画`
+})
+
+// 8) 序列帧 + 精灵表
+await t('序列帧 / 精灵表导出', async () => {
+  if (!spineState) throw new Error('缺少工程')
+  spineState.setAnim(Object.keys(spineState.doc.animations)[0], { time: 0 })
+  const frames = await exportFrames(spineState, renderer, { download: false, fps: 8 })
+  const sheet = await exportSpriteSheet(spineState, renderer, { download: false, fps: 8 })
+  if (!frames.frames || !sheet.width) throw new Error('导出为空')
+  if (frames.bytes < 10000) throw new Error('序列帧体积异常')
+  return `序列帧 ${frames.frames} 帧 / ${(frames.bytes / 1024).toFixed(0)} KB；精灵表 ${sheet.width}×${sheet.height}`
+})
+
+// 9) 本地文件 API
+await t('本地文件 API', async () => {
+  const r = await (await fetch('/api/ls')).json()
+  if (!r.ok || !r.roots.length) throw new Error('无法浏览批准的工作区')
+  return `${r.roots.length} 个批准的工作区，当前目录 ${r.dirs.length} 个子目录 / ${r.files.length} 个文件`
+})
+
+// 10) 批量渲染小样
+await t('原创动画模板渲染抽样', async () => {
+  let verts = 0
+  for (const url of [paperRobot, '/samples/tide-lantern/tide-lantern.json']) {
+    const st = await loadSpineUrl(url)
+    st.skel.applyAnimationAtTime(Object.keys(st.skel.animations)[0], 0.3)
+    let nan = 0
+    for (const slot of st.skel.slots) {
+      const att = st.skel.currentAttachment(slot)
+      if (!att) continue
+      const v = st.skel.computeWorldVertices(slot, att, null)
+      if (!v) continue
+      verts += v.length / 2
+      for (let i = 0; i < v.length; i++) if (!Number.isFinite(v[i])) nan++
+    }
+    if (nan) throw new Error(url + ' 有 NaN')
+  }
+  if (!verts) throw new Error('没有可采样的素材顶点')
+  return `纸盒信使 / 潮汐灯笼，共 ${verts} 顶点，0 NaN`
+})
+
+// 11) PSD 分层导入
+await t('PSD 分层导入', async () => {
+  const blob = await (await fetch('/samples/test.psd')).blob()
+  const { parsePsd } = await import('../src/core/psd.js')
+  const { buildDocFromPsd } = await import('../src/editor/io.js')
+  const parsed = parsePsd(new Uint8Array(await blob.arrayBuffer()))
+  const assets = new Assets()
+  const built = buildDocFromPsd(parsed, 'test', assets)
+  if (built.layers !== 3) throw new Error('图层数 ' + built.layers)
+  if (built.groups !== 1) throw new Error('组数 ' + built.groups)
+  if (built.doc.slots.length !== 3) throw new Error('插槽数 ' + built.doc.slots.length)
+  if (built.skipped !== 1) throw new Error('隐藏层未跳过')
+  return `${built.layers} 层 / ${built.groups} 组 / ${built.doc.bones.length} 骨，跳过 ${built.skipped} 个隐藏层`
+})
+
+// 12) 分层图片 → 工程
+await t('分层图片导入（多选 PNG）', async () => {
+  const mk = async (name, w, h, color) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h
+    const ctx = c.getContext('2d'); ctx.fillStyle = color; ctx.fillRect(0, 0, w, h)
+    const b = await new Promise((r) => c.toBlob(r, 'image/png'))
+    return { name: name + '.png', file: new File([b], name + '.png') }
+  }
+  const st = new State()
+  const { importImagesAsProject } = await import('../src/editor/io.js')
+  const res = await importImagesAsProject(st, [await mk('layer10', 40, 40, '#f00'), await mk('layer2', 60, 30, '#0f0')], null)
+  if (res.layers !== 2) throw new Error('层数 ' + res.layers)
+  if (st.doc.slots.length !== 2) throw new Error('插槽数 ' + st.doc.slots.length)
+  if (st.doc.slots[0].name !== 'layer2') throw new Error('自然排序失败：' + st.doc.slots.map((s) => s.name).join(','))
+  return `${res.layers} 层，画布 ${res.width}×${res.height}，顺序 ${st.doc.slots.map((s) => s.name).join(' → ')}`
+})
+
+// 13) GIF
+await t('GIF 导出', async () => {
+  if (!spineState) throw new Error('缺少工程')
+  spineState.setAnim(Object.keys(spineState.doc.animations)[0], { time: 0 })
+  const res = await exportGif(spineState, renderer, { download: false, fps: 8 })
+  const head = String.fromCharCode.apply(null, res.data.slice(0, 6))
+  if (head !== 'GIF89a') throw new Error('GIF 头不对：' + head)
+  let gce = 0
+  for (let i = 0; i < res.data.length - 2; i++) if (res.data[i] === 0x21 && res.data[i + 1] === 0xf9 && res.data[i + 2] === 0x04) gce++
+  if (gce !== res.frames) throw new Error(`帧数不一致 ${gce} != ${res.frames}`)
+  const bmp = await createImageBitmap(new Blob([res.data], { type: 'image/gif' }))
+  if (bmp.width !== res.width || bmp.height !== res.height) throw new Error('解码尺寸不一致')
+  return `${res.frames} 帧 / ${res.width}×${res.height} / ${(res.bytes / 1024).toFixed(0)} KB，浏览器可解码`
+})
+
+// 14) 权重平滑 / 镜像
+await t('权重平滑 + 镜像', async () => {
+  const { State } = await import('../src/editor/state.js')
+  const { createEmptyDoc } = await import('../src/core/spine.js')
+  const st = new State()
+  const doc = createEmptyDoc(400, 200)
+  doc.bones.push({ name: 'L', parent: 'root', x: -50, y: 0, rotation: 0 })
+  doc.bones.push({ name: 'R', parent: 'root', x: 50, y: 0, rotation: 0 })
+  const xs = [-80, 0, 80], ys = [-40, 40]
+  const verts = [], uvs = []
+  for (const y of ys) for (const x of xs) { verts.push(x, y); uvs.push((x + 100) / 200, (y + 60) / 120) }
+  const tris = [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4]
+  doc.slots = [{ name: 'm', bone: 'root', attachment: 'm' }]
+  doc.skins = [{ name: 'default', attachments: { m: { m: { type: 'mesh', path: 'm', uvs, triangles: tris, vertices: verts, width: 200, height: 120, hull: 0 } } } }]
+  st.loadDoc(doc, new Assets(), { name: 'weight-test' })
+  st.autoBindMesh('m', 'm', { maxInfluences: 2 })
+  const att = st.doc.skins[0].attachments.m.m
+  const slot = st.skel.slotByName.get('m')
+  const before = Array.from(st.skel.computeMeshVertices(slot, att, null))
+  const varc = (arr) => { const m = arr.reduce((a, b) => a + b, 0) / arr.length; return arr.reduce((a, b) => a + (b - m) ** 2, 0) / arr.length }
+  const w0 = []; for (let i = 0; i < 6; i++) w0.push(...st.vertexWeights('m', 'm', i).map((x) => x.w))
+  st.smoothWeights('m', 'm', { iterations: 3, strength: 0.6 })
+  const w1 = []; for (let i = 0; i < 6; i++) w1.push(...st.vertexWeights('m', 'm', i).map((x) => x.w))
+  const mir = st.mirrorWeights('m', 'm', { axisX: 0 })
+  st.skel.updateWorldTransform()
+  const after = Array.from(st.skel.computeMeshVertices(slot, att, null))
+  let drift = 0
+  for (let i = 0; i < before.length; i += 2) drift = Math.max(drift, Math.hypot(after[i] - before[i], after[i + 1] - before[i + 1]))
+  const sums = []
+  for (let i = 0; i < 6; i++) sums.push(st.vertexWeights('m', 'm', i).reduce((a, x) => a + x.w, 0))
+  if (Math.max(...sums) - 1 > 1e-3 || Math.min(...sums) - 1 < -1e-3) throw new Error('权重和不为 1')
+  if (drift > 0.05) throw new Error('漂移过大 ' + drift.toFixed(3))
+  if (!(varc(w1) < varc(w0))) throw new Error('平滑后方差没有下降')
+  return `方差 ${varc(w0).toFixed(4)} → ${varc(w1).toFixed(4)}，镜像 ${mir.changed} 顶点，漂移 ${drift.toFixed(4)}`
+})
+
+// 15) 蒙版（clipping）编辑
+await t('蒙版编辑', async () => {
+  const { State } = await import('../src/editor/state.js')
+  const { createEmptyDoc } = await import('../src/core/spine.js')
+  const st = new State()
+  const doc = createEmptyDoc(300, 300)
+  doc.slots = [
+    { name: 'mask', bone: 'root', attachment: 'mask' },
+    { name: 'bg', bone: 'root', attachment: 'bg' },
+  ]
+  doc.skins = [{ name: 'default', attachments: {
+    mask: { mask: { type: 'clipping', end: 'bg', vertexCount: 4, vertices: [-40, -40, 40, -40, 40, 40, -40, 40] } },
+    bg: { bg: { type: 'region', path: 'bg', x: 0, y: 0, width: 200, height: 200, scaleX: 1, scaleY: 1 } },
+  } }]
+  st.loadDoc(doc, new Assets(), { name: 'mask-test' })
+  st.selectSlot('mask')
+  const n0 = st.maskWorldPoints('mask').length
+  st.setMaskPoint('mask', 0, -80, -80)
+  const p0 = st.maskWorldPoints('mask')[0]
+  st.addMaskPoint('mask')
+  const n1 = st.maskWorldPoints('mask').length
+  st.deleteMaskPoint('mask', 0)
+  const n2 = st.maskWorldPoints('mask').length
+  if (n0 !== 4 || n1 !== 5 || n2 !== 4) throw new Error(`点数异常 ${n0}/${n1}/${n2}`)
+  if (Math.abs(p0.x + 80) > 0.5 || Math.abs(p0.y + 80) > 0.5) throw new Error('拖点位置不对')
+  return `4 点 → 拖动到 (${Math.round(p0.x)},${Math.round(p0.y)}) → 加点 5 → 删点 4`
+})
+
+// 16) 路径数据自检策略
+await t('路径数据自检 / 折线回退', async () => {
+  const { State } = await import('../src/editor/state.js')
+  const { createEmptyDoc } = await import('../src/core/spine.js')
+  const st = new State()
+  const doc = createEmptyDoc(200, 200)
+  doc.skins = [{ name: 'default', attachments: {
+    a: { a: { type: 'path', closed: true, vertexCount: 6, lengths: [10, 20], vertices: [0, 0, 10, 10, 20, 20, 30, 30, 40, 40, 50, 50] } },
+    b: { b: { type: 'path', closed: false, vertexCount: 6, lengths: [10, 20], vertices: [0, 0, 10, 10, 20, 20, 30, 30, 40, 40, 50, 50] } },
+    c: { c: { type: 'path', closed: false, vertexCount: 2, lengths: [], vertices: [0, 0, 50, 50] } },
+    d: { d: { type: 'path', closed: false, vertexCount: 1, lengths: [], vertices: [0, 0] } },
+  } }]
+  st.loadDoc(doc, new Assets(), { name: 'path-test' })
+  const mode = (n) => { const info = st.skel.pathInfo(st.doc.skins[0].attachments[n][n]); return info ? info.mode : null }
+  const st1 = st.skel.pathStatus(st.doc.skins[0].attachments.a.a).text
+  const st2 = st.skel.pathStatus(st.doc.skins[0].attachments.b.b).text
+  if (mode('a') !== 'spine') throw new Error('闭合自洽数据未走精确算法')
+  if (mode('b') !== 'polyline') throw new Error('开放路径未回退折线')
+  if (mode('d') !== null) throw new Error('单点路径不应启用')
+  return `闭合→${st1}；开放→${st2}；单点→禁用`
+})
+
+// 17) SCML 网格烘焙
+await t('SCML 网格烘焙导出', async () => {
+  const { State } = await import('../src/editor/state.js')
+  const { createEmptyDoc } = await import('../src/core/spine.js')
+  const { Skeleton } = await import('../src/core/skeleton.js')
+  const { exportScml, importScml } = await import('../src/core/scml.js')
+  const st = new State()
+  const doc = createEmptyDoc(200, 200)
+  const c = document.createElement('canvas'); c.width = 100; c.height = 100
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#cc7744'; ctx.fillRect(0, 0, 100, 100)
+  const assets = new Assets(); assets.addImage('m', { image: c, width: 100, height: 100 })
+  doc.slots = [{ name: 's', bone: 'root', attachment: 'm' }]
+  doc.skins = [{ name: 'default', attachments: { s: { m: { type: 'mesh', path: 'm', uvs: [0, 0, 1, 0, 1, 1, 0, 1], triangles: [0, 1, 2, 0, 2, 3], vertices: [-20, -20, 20, -20, 20, 20, -20, 20], width: 100, height: 100, hull: 0 } } } }]
+  doc.animations = { idle: { duration: 1, bones: { root: { rotate: [{ time: 0, angle: 0 }, { time: 1, angle: 10 }] } } } }
+  st.loadDoc(doc, assets, { name: 'bake-test' })
+  const res = exportScml(st.doc, st.assets, { duration: 1, meshBake: true })
+  if (!/_baked\.png/.test(res.text)) throw new Error('没有生成烘焙文件')
+  const images = new Map()
+  for (const t of res.textures) images.set(t.name, { image: t.image, width: t.image.width, height: t.image.height })
+  const back = await importScml(res.text, images, 'rt')
+  const sk = new Skeleton(back.doc); sk.updateWorldTransform()
+  const a = st.skel.computeBounds(), b = sk.computeBounds()
+  const diff = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h))
+  if (diff > 4) throw new Error(`烘焙往返包围盒偏差 ${diff}px`)
+  return `烘焙图 ${(res.text.match(/_baked\.png/g) || []).length} 处引用，往返包围盒最大偏差 ${diff.toFixed(1)}px`
+})
+
+// 18) GIF → 逐帧动画
+await t('GIF 逐帧导入', async () => {
+  const { exportGif, importGifAsFrames } = await import('../src/editor/io.js')
+  const st = await loadSpineUrl(paperRobot)
+  const g = await exportGif(st, renderer, { download: false, fps: 8 })
+  const file = new File([g.data], 't.gif', { type: 'image/gif' })
+  const res = await importGifAsFrames(st, file, renderer)
+  if (res.frames !== g.frames) throw new Error(`帧数不一致 ${res.frames} != ${g.frames}`)
+  const keys = st.doc.animations.gif.slots.frame.attachment.length
+  if (keys !== g.frames) throw new Error(`关键帧数 ${keys}`)
+  st.setTime(res.duration * 0.5)
+  const slot = st.skel.slotByName.get('frame')
+  if (!slot.attachmentName || slot.attachmentName === 'f0') throw new Error('播放时没有切换帧')
+  return `${res.frames} 帧 / ${res.duration.toFixed(2)}s，播放切帧到 ${slot.attachmentName}`
+})
+
+// 19) 画笔：在切片上重画
+await t('画笔：切片重画 + 撤销', async () => {
+  const st = await loadSpineUrl(paperRobot)
+  st.tool = 'paint'
+  st.selectSlot('torso')
+  const original = st.doc.skins[0].attachments.torso.torso.path
+  const tgt = st.ensurePaintTarget('torso')
+  if (!tgt || tgt.error) throw new Error((tgt && tgt.error) || '无法创建绘制目标')
+  const count = () => {
+    const d = tgt.canvas.getContext('2d').getImageData(0, 0, tgt.canvas.width, tgt.canvas.height).data
+    let n = 0
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++
+    return n
+  }
+  const before = count()
+  st.stampPaint(tgt, 3, 3, 0.9)
+  const after = count()
+  const painted = tgt.att.path
+  st.undo()
+  if (after <= before) throw new Error('没有画上')
+  if (st.doc.skins[0].attachments.torso.torso.path !== original || st.assets.images.has(painted)) throw new Error('撤销没有还原原切片')
+  return `${tgt.width}×${tgt.height} 切片，像素 ${before} → ${after}，撤销已还原原切片`
+})
+
+// 20) 当前帧 PSD 换皮
+await t('当前帧 PSD 导出 + 换皮导回', async () => {
+  const st = await loadSpineUrl(paperRobot)
+  st.setAnim('wave', { time: 0.3 })
+  const { exportFramePsdPack, importFramePsdPack } = await import('../src/editor/io.js')
+  const { parsePsd } = await import('../src/core/psd.js')
+  const res = await exportFramePsdPack(st, { download: false })
+  const parsed = parsePsd(res.psd)
+  if (parsed.layers.length !== res.layers) throw new Error(`PSD 图层数 ${parsed.layers.length} != ${res.layers}`)
+  const back = await importFramePsdPack(st, res.psd, JSON.stringify(res.meta), renderer)
+  if (back.replaced !== res.layers) throw new Error(`替换数 ${back.replaced}`)
+  const att = st.doc.skins[0].attachments.torso.torso
+  if (!String(att.path).startsWith('reskin_')) throw new Error('附件没有指向新切片')
+  return `${res.layers} 层 / ${res.width}×${res.height} / ${(res.psd.length / 1024).toFixed(0)} KB，替换 ${back.replaced} 片`
+})
+
+// 21) PDF / AI 原生矢量导入
+await t('PDF/AI 原生矢量导入', async () => {
+  const { pdfToSvg } = await import('../src/core/pdf.js')
+  const buf = await (await fetch('/samples/test_vector_flate.pdf')).arrayBuffer()
+  const r = await pdfToSvg(new Uint8Array(buf))
+  if (r.paths < 3) throw new Error(`路径数 ${r.paths}`)
+  const assets = new Assets()
+  const doc = await importSvgAsImage(r.svg, 'pdf', assets, {})
+  if (doc.slots.length !== 1) throw new Error(`插槽数 ${doc.slots.length}`)
+  return `${r.paths} 条路径 / ${r.width}×${r.height} → ${doc.bones.length} 骨 / ${doc.slots.length} 槽`
+})
+
+// 22) CDR 内嵌预览图提取
+await t('CDR 内嵌位图提取', async () => {
+  const c = document.createElement('canvas'); c.width = 48; c.height = 48
+  c.getContext('2d').fillStyle = '#3a6'; c.getContext('2d').fillRect(0, 0, 48, 48)
+  const png = new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/png'))).arrayBuffer())
+  const buf = new Uint8Array(64 + png.length)
+  buf.set([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x43, 0x44, 0x52, 0x20], 0)
+  buf.set(png, 64)
+  const { findEmbeddedRaster } = await import('../src/core/rasterfind.js')
+  const found = findEmbeddedRaster(buf)
+  if (!found || found.mime !== 'image/png') throw new Error('没有找到内嵌 PNG')
+  if (found.data.length !== png.length) throw new Error(`长度不一致 ${found.data.length} != ${png.length}`)
+  return `提取到 ${found.mime} / ${found.data.length} 字节`
+})
+
+// 23) PDF 内嵌位图
+await t('PDF 内嵌位图导入', async () => {
+  const { pdfToSvg } = await import('../src/core/pdf.js')
+  const buf = await (await fetch('/samples/test_image.pdf')).arrayBuffer()
+  const r = await pdfToSvg(new Uint8Array(buf))
+  if (!r.images) throw new Error('没有解析到内嵌图片')
+  const assets = new Assets()
+  const doc = await importSvgAsImage(r.svg, 'pdfimg', assets, {})
+  if (doc.slots.length !== 1) throw new Error(`插槽数 ${doc.slots.length}`)
+  return `${r.paths} 条路径 + ${r.images} 张图片 → ${doc.bones.length} 骨 / ${doc.slots.length} 槽`
+})
+
+async function importCdrFixture(mode) {
+  const response = await fetch('/samples/test_shapes.cdr')
+  if (!response.ok) throw new Error('读取 CDR 夹具失败')
+  const file = new File([await response.blob()], 'test_shapes.cdr')
+  const { importFiles } = await import('../src/editor/io.js')
+  const st = new State()
+  let choseMode = false
+  const watcher = new MutationObserver(() => {
+    const option = document.querySelector(`dialog.import-choice[open] button[value="${mode}"]`)
+    if (!option) return
+    choseMode = true
+    option.click()
+  })
+  watcher.observe(document.body, { childList: true })
+  try {
+    const ok = await importFiles(st, [{ name: file.name, file }], renderer)
+    if (!ok || !choseMode) throw new Error('没有完成 CDR 矢量导入')
+    return st
+  } finally { watcher.disconnect() }
+}
+
+// 24) CDR（zip 新格式）矢量整图导入
+await t('CDR 矢量整图导入', async () => {
+  const st = await importCdrFixture('single')
+  if (st.doc.slots.length !== 1) throw new Error('图层数 ' + st.doc.slots.length)
+  const im = st.assets.imageList[0]
+  if (!im) throw new Error('没有导入预览图')
+  return `${im.width}×${im.height} 预览图 / ${st.doc.slots.length} 槽`
+})
+
+// 26) 导入后可撤销
+await t('导入后 Ctrl+Z 回到上一个工程', async () => {
+  const st = await loadSpineUrl(paperRobot)
+  const before = st.doc.bones.length
+  const text = await (await fetch('/samples/test_figure.svg')).text()
+  const assets = new Assets()
+  const doc = await importSvgAsImage(text, 'figure', assets, {})
+  st.loadDoc(doc, assets, { name: 'figure' })
+  if (st.doc.bones.length === before) throw new Error('没有切换工程')
+  st.undo()
+  if (st.doc.bones.length !== before) throw new Error(`撤销失败 ${st.doc.bones.length} != ${before}`)
+  return `撤销回到 ${st.doc.bones.length} 骨`
+})
+
+// 27) CDR 独立对象导入（透明底）
+await t('CDR 矢量按对象分层', async () => {
+  const st = await importCdrFixture('split')
+  if (st.doc.slots.length !== 4 || st.assets.imageList.length !== 4) throw new Error('图层数 ' + st.doc.slots.length)
+  const im = st.assets.imageList[0]
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height
+  c.getContext('2d').drawImage(im.image, 0, 0)
+  const d = c.getContext('2d').getImageData(0, 0, im.width, im.height).data
+  let transparent = 0
+  for (let i = 3; i < d.length; i += 4) if (d[i] === 0) transparent++
+  if (!transparent) throw new Error('白底未去除')
+  return `${im.width}×${im.height} / 透明像素 ${transparent}`
+})
+
+const passed = results.filter((r) => r.ok).length
+document.getElementById('summary').textContent = `${passed} / ${results.length} 通过` + (passed === results.length ? '（全部通过 ✓）' : '（有失败 ✗）')
+window.__smoke = { passed, total: results.length, results }
+document.title = `smoke ${passed}/${results.length}`
+</script>
+</body>
+</html>

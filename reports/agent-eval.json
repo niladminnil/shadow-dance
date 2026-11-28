@@ -1,0 +1,57 @@
+{
+  "metrics": {
+    "total": 5,
+    "success": 5,
+    "successRate": 1,
+    "toolCalls": 5,
+    "toolErrors": 0,
+    "toolErrorRate": 0,
+    "rollbacks": 0,
+    "rollbackRate": 0,
+    "avgMs": 2,
+    "tokensEstimate": 663,
+    "generatedAt": "2026-11-09T15:51:49.682Z"
+  },
+  "records": [
+    {
+      "id": "t01",
+      "category": "query",
+      "goal": "查询场景（第 1 次）",
+      "ok": true,
+      "errors": [],
+      "ms": 3
+    },
+    {
+      "id": "t02",
+      "category": "query",
+      "goal": "查询场景（第 2 次）",
+      "ok": true,
+      "errors": [],
+      "ms": 3
+    },
+    {
+      "id": "t03",
+      "category": "query",
+      "goal": "查询场景（第 3 次）",
+      "ok": true,
+      "errors": [],
+      "ms": 2
+    },
+    {
+      "id": "t04",
+      "category": "query",
+      "goal": "查询场景（第 4 次）",
+      "ok": true,
+      "errors": [],
+      "ms": 2
+    },
+    {
+      "id": "t05",
+      "category": "query",
+      "goal": "查询场景（第 5 次）",
+      "ok": true,
+      "errors": [],
+      "ms": 1
+    }
+  ]
+}

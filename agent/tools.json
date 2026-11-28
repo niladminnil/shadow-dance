@@ -1,0 +1,89 @@
+{
+  "generatedAt": "2026-11-09T15:51:48.194Z",
+  "count": 10,
+  "tools": [
+    {
+      "name": "bone.create",
+      "write": true,
+      "schema": {
+        "name": "string?",
+        "parent": "string?",
+        "x": "number?",
+        "y": "number?"
+      }
+    },
+    {
+      "name": "bone.update",
+      "write": true,
+      "schema": {
+        "name": "string",
+        "x": "number?",
+        "y": "number?",
+        "rotation": "number?",
+        "scaleX": "number?",
+        "scaleY": "number?"
+      }
+    },
+    {
+      "name": "bone.delete",
+      "write": true,
+      "schema": {
+        "name": "string"
+      }
+    },
+    {
+      "name": "slot.create",
+      "write": true,
+      "schema": {
+        "name": "string?",
+        "bone": "string",
+        "attachment": "string?"
+      }
+    },
+    {
+      "name": "slot.delete",
+      "write": true,
+      "schema": {
+        "name": "string"
+      }
+    },
+    {
+      "name": "anim.create",
+      "write": true,
+      "schema": {
+        "name": "string"
+      }
+    },
+    {
+      "name": "anim.rename",
+      "write": true,
+      "schema": {
+        "from": "string",
+        "to": "string"
+      }
+    },
+    {
+      "name": "anim.delete",
+      "write": true,
+      "schema": {
+        "name": "string"
+      }
+    },
+    {
+      "name": "keyframe.insert",
+      "write": true,
+      "schema": {
+        "anim": "string?",
+        "bone": "string",
+        "track": "string",
+        "time": "number",
+        "value": "number?"
+      }
+    },
+    {
+      "name": "doc.validate",
+      "write": false,
+      "schema": {}
+    }
+  ]
+}

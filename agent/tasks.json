@@ -1,0 +1,645 @@
+{
+  "version": 1,
+  "count": 30,
+  "tasks": [
+    {
+      "id": "t01",
+      "category": "query",
+      "goal": "查询场景（第 1 次）",
+      "steps": [
+        {
+          "command": "sceneQuery",
+          "args": {
+            "depth": 1,
+            "select": "slots"
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t02",
+      "category": "query",
+      "goal": "查询场景（第 2 次）",
+      "steps": [
+        {
+          "command": "sceneQuery",
+          "args": {
+            "depth": 2,
+            "select": "bones"
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t03",
+      "category": "query",
+      "goal": "查询场景（第 3 次）",
+      "steps": [
+        {
+          "command": "sceneQuery",
+          "args": {
+            "depth": 3,
+            "select": "slots"
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t04",
+      "category": "query",
+      "goal": "查询场景（第 4 次）",
+      "steps": [
+        {
+          "command": "sceneQuery",
+          "args": {
+            "depth": 1,
+            "select": "bones"
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t05",
+      "category": "query",
+      "goal": "查询场景（第 5 次）",
+      "steps": [
+        {
+          "command": "sceneQuery",
+          "args": {
+            "depth": 2,
+            "select": "slots"
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t06",
+      "category": "query",
+      "goal": "查询场景（第 6 次）",
+      "steps": [
+        {
+          "command": "sceneQuery",
+          "args": {
+            "depth": 3,
+            "select": "bones"
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t07",
+      "category": "query",
+      "goal": "查询场景（第 7 次）",
+      "steps": [
+        {
+          "command": "sceneQuery",
+          "args": {
+            "depth": 1,
+            "select": "slots"
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t08",
+      "category": "query",
+      "goal": "查询场景（第 8 次）",
+      "steps": [
+        {
+          "command": "sceneQuery",
+          "args": {
+            "depth": 2,
+            "select": "bones"
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t09",
+      "category": "query",
+      "goal": "查询场景（第 9 次）",
+      "steps": [
+        {
+          "command": "sceneQuery",
+          "args": {
+            "depth": 3,
+            "select": "slots"
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t10",
+      "category": "query",
+      "goal": "查询场景（第 10 次）",
+      "steps": [
+        {
+          "command": "sceneQuery",
+          "args": {
+            "depth": 1,
+            "select": "bones"
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t11",
+      "category": "bone",
+      "goal": "新建并修改骨骼 #1",
+      "steps": [
+        {
+          "command": "bone.create",
+          "args": {
+            "name": "eval_bone_0"
+          }
+        },
+        {
+          "command": "bone.update",
+          "args": {
+            "name": "eval_bone_0",
+            "x": 0,
+            "y": 0
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t12",
+      "category": "bone",
+      "goal": "新建并修改骨骼 #2",
+      "steps": [
+        {
+          "command": "bone.create",
+          "args": {
+            "name": "eval_bone_1"
+          }
+        },
+        {
+          "command": "bone.update",
+          "args": {
+            "name": "eval_bone_1",
+            "x": 1,
+            "y": -1
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t13",
+      "category": "bone",
+      "goal": "新建并修改骨骼 #3",
+      "steps": [
+        {
+          "command": "bone.create",
+          "args": {
+            "name": "eval_bone_2"
+          }
+        },
+        {
+          "command": "bone.update",
+          "args": {
+            "name": "eval_bone_2",
+            "x": 2,
+            "y": -2
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t14",
+      "category": "bone",
+      "goal": "新建并修改骨骼 #4",
+      "steps": [
+        {
+          "command": "bone.create",
+          "args": {
+            "name": "eval_bone_3"
+          }
+        },
+        {
+          "command": "bone.update",
+          "args": {
+            "name": "eval_bone_3",
+            "x": 3,
+            "y": -3
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t15",
+      "category": "bone",
+      "goal": "新建并修改骨骼 #5",
+      "steps": [
+        {
+          "command": "bone.create",
+          "args": {
+            "name": "eval_bone_4"
+          }
+        },
+        {
+          "command": "bone.update",
+          "args": {
+            "name": "eval_bone_4",
+            "x": 4,
+            "y": -4
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t16",
+      "category": "bone",
+      "goal": "新建并修改骨骼 #6",
+      "steps": [
+        {
+          "command": "bone.create",
+          "args": {
+            "name": "eval_bone_5"
+          }
+        },
+        {
+          "command": "bone.update",
+          "args": {
+            "name": "eval_bone_5",
+            "x": 5,
+            "y": -5
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t17",
+      "category": "bone",
+      "goal": "新建并修改骨骼 #7",
+      "steps": [
+        {
+          "command": "bone.create",
+          "args": {
+            "name": "eval_bone_6"
+          }
+        },
+        {
+          "command": "bone.update",
+          "args": {
+            "name": "eval_bone_6",
+            "x": 6,
+            "y": -6
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t18",
+      "category": "bone",
+      "goal": "新建并修改骨骼 #8",
+      "steps": [
+        {
+          "command": "bone.create",
+          "args": {
+            "name": "eval_bone_7"
+          }
+        },
+        {
+          "command": "bone.update",
+          "args": {
+            "name": "eval_bone_7",
+            "x": 7,
+            "y": -7
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t19",
+      "category": "anim",
+      "goal": "新建动画并打关键帧 #1",
+      "steps": [
+        {
+          "command": "anim.create",
+          "args": {
+            "name": "eval_anim_0"
+          }
+        },
+        {
+          "command": "keyframe.insert",
+          "args": {
+            "anim": "eval_anim_0",
+            "bone": "root",
+            "track": "x",
+            "time": 0,
+            "value": 0
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t20",
+      "category": "anim",
+      "goal": "新建动画并打关键帧 #2",
+      "steps": [
+        {
+          "command": "anim.create",
+          "args": {
+            "name": "eval_anim_1"
+          }
+        },
+        {
+          "command": "keyframe.insert",
+          "args": {
+            "anim": "eval_anim_1",
+            "bone": "root",
+            "track": "x",
+            "time": 0,
+            "value": 1
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t21",
+      "category": "anim",
+      "goal": "新建动画并打关键帧 #3",
+      "steps": [
+        {
+          "command": "anim.create",
+          "args": {
+            "name": "eval_anim_2"
+          }
+        },
+        {
+          "command": "keyframe.insert",
+          "args": {
+            "anim": "eval_anim_2",
+            "bone": "root",
+            "track": "x",
+            "time": 0,
+            "value": 2
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t22",
+      "category": "anim",
+      "goal": "新建动画并打关键帧 #4",
+      "steps": [
+        {
+          "command": "anim.create",
+          "args": {
+            "name": "eval_anim_3"
+          }
+        },
+        {
+          "command": "keyframe.insert",
+          "args": {
+            "anim": "eval_anim_3",
+            "bone": "root",
+            "track": "x",
+            "time": 0,
+            "value": 3
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t23",
+      "category": "anim",
+      "goal": "新建动画并打关键帧 #5",
+      "steps": [
+        {
+          "command": "anim.create",
+          "args": {
+            "name": "eval_anim_4"
+          }
+        },
+        {
+          "command": "keyframe.insert",
+          "args": {
+            "anim": "eval_anim_4",
+            "bone": "root",
+            "track": "x",
+            "time": 0,
+            "value": 4
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t24",
+      "category": "anim",
+      "goal": "新建动画并打关键帧 #6",
+      "steps": [
+        {
+          "command": "anim.create",
+          "args": {
+            "name": "eval_anim_5"
+          }
+        },
+        {
+          "command": "keyframe.insert",
+          "args": {
+            "anim": "eval_anim_5",
+            "bone": "root",
+            "track": "x",
+            "time": 0,
+            "value": 5
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t25",
+      "category": "render",
+      "goal": "渲染检查帧 #1",
+      "steps": [
+        {
+          "command": "renderFrame",
+          "args": {
+            "anim": null,
+            "time": 0,
+            "width": 128,
+            "height": 128
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t26",
+      "category": "render",
+      "goal": "渲染检查帧 #2",
+      "steps": [
+        {
+          "command": "renderFrame",
+          "args": {
+            "anim": null,
+            "time": 0.1,
+            "width": 128,
+            "height": 128
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t27",
+      "category": "render",
+      "goal": "渲染检查帧 #3",
+      "steps": [
+        {
+          "command": "renderFrame",
+          "args": {
+            "anim": null,
+            "time": 0.2,
+            "width": 128,
+            "height": 128
+          }
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t28",
+      "category": "validate",
+      "goal": "文档校验",
+      "steps": [
+        {
+          "command": "validate",
+          "args": {}
+        }
+      ],
+      "expect": {
+        "allOk": true
+      }
+    },
+    {
+      "id": "t29",
+      "category": "txn",
+      "goal": "事务回滚验证",
+      "steps": [
+        {
+          "command": "txnBegin",
+          "args": {}
+        },
+        {
+          "command": "bone.create",
+          "args": {
+            "name": "eval_rollback_bone"
+          }
+        },
+        {
+          "command": "txnRollback",
+          "args": {}
+        }
+      ],
+      "expect": {
+        "allOk": true,
+        "rollback": true
+      }
+    },
+    {
+      "id": "t30",
+      "category": "txn",
+      "goal": "事务提交验证",
+      "steps": [
+        {
+          "command": "txnBegin",
+          "args": {}
+        },
+        {
+          "command": "bone.create",
+          "args": {
+            "name": "eval_commit_bone"
+          }
+        },
+        {
+          "command": "txnCommit",
+          "args": {}
+        }
+      ],
+      "expect": {
+        "allOk": true,
+        "commit": true
+      }
+    }
+  ]
+}

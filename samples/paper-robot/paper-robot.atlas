@@ -1,0 +1,173 @@
+paper-robot.png
+size: 512,276
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+ground-shadow
+  rotate: false
+  xy: 142, 234
+  size: 174, 34
+  orig: 174, 34
+  offset: 0, 0
+  index: -1
+neck-ribbon
+  rotate: false
+  xy: 4, 109
+  size: 76, 65
+  orig: 76, 65
+  offset: 0, 0
+  index: -1
+mail-satchel
+  rotate: false
+  xy: 251, 4
+  size: 70, 82
+  orig: 70, 82
+  offset: 0, 0
+  index: -1
+hip-coupler
+  rotate: false
+  xy: 74, 180
+  size: 78, 45
+  orig: 78, 45
+  offset: 0, 0
+  index: -1
+torso
+  rotate: false
+  xy: 4, 4
+  size: 114, 99
+  orig: 114, 99
+  offset: 0, 0
+  index: -1
+sealed-parcel
+  rotate: false
+  xy: 4, 180
+  size: 64, 48
+  orig: 64, 48
+  offset: 0, 0
+  index: -1
+head-shell
+  rotate: false
+  xy: 124, 4
+  size: 121, 90
+  orig: 121, 90
+  offset: 0, 0
+  index: -1
+face-open
+  rotate: false
+  xy: 242, 180
+  size: 68, 38
+  orig: 68, 38
+  offset: 0, 0
+  index: -1
+face-shut
+  rotate: false
+  xy: 316, 180
+  size: 68, 38
+  orig: 68, 38
+  offset: 0, 0
+  index: -1
+face-smile
+  rotate: false
+  xy: 390, 180
+  size: 68, 38
+  orig: 68, 38
+  offset: 0, 0
+  index: -1
+antenna
+  rotate: false
+  xy: 300, 109
+  size: 41, 60
+  orig: 41, 60
+  offset: 0, 0
+  index: -1
+upper-arm-far
+  rotate: false
+  xy: 86, 109
+  size: 48, 65
+  orig: 48, 65
+  offset: 0, 0
+  index: -1
+forearm-far
+  rotate: false
+  xy: 347, 109
+  size: 41, 60
+  orig: 41, 60
+  offset: 0, 0
+  index: -1
+thigh-far
+  rotate: false
+  xy: 194, 109
+  size: 47, 63
+  orig: 47, 63
+  offset: 0, 0
+  index: -1
+shin-far
+  rotate: false
+  xy: 327, 4
+  size: 49, 66
+  orig: 49, 66
+  offset: 0, 0
+  index: -1
+boot-far
+  rotate: false
+  xy: 4, 234
+  size: 63, 38
+  orig: 63, 38
+  offset: 0, 0
+  index: -1
+glove-far
+  rotate: false
+  xy: 158, 180
+  size: 36, 43
+  orig: 36, 43
+  offset: 0, 0
+  index: -1
+upper-arm-near
+  rotate: false
+  xy: 140, 109
+  size: 48, 65
+  orig: 48, 65
+  offset: 0, 0
+  index: -1
+forearm-near
+  rotate: false
+  xy: 394, 109
+  size: 41, 60
+  orig: 41, 60
+  offset: 0, 0
+  index: -1
+thigh-near
+  rotate: false
+  xy: 247, 109
+  size: 47, 63
+  orig: 47, 63
+  offset: 0, 0
+  index: -1
+shin-near
+  rotate: false
+  xy: 382, 4
+  size: 49, 66
+  orig: 49, 66
+  offset: 0, 0
+  index: -1
+boot-near
+  rotate: false
+  xy: 73, 234
+  size: 63, 38
+  orig: 63, 38
+  offset: 0, 0
+  index: -1
+glove-near
+  rotate: false
+  xy: 200, 180
+  size: 36, 43
+  orig: 36, 43
+  offset: 0, 0
+  index: -1
+glove-wave
+  rotate: false
+  xy: 441, 109
+  size: 48, 55
+  orig: 48, 55
+  offset: 0, 0
+  index: -1

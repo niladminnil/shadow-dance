@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>切片采样笔尖回归</title>
+<pre id="result" data-status="pending">运行中</pre>
+<script type="module">
+import { Assets } from '../src/core/assets.js'
+import {
+  beginStroke, brushFootprint, canvasOf, createSliceSession, endStroke, redoStroke,
+  stampAt, stampLine, stampPath, undoStroke, usedBounds,
+} from '../src/core/sliceedit.js'
+import { State } from '../src/editor/state.js'
+
+const result = document.getElementById('result')
+const check = (condition, message) => { if (!condition) throw Error(message) }
+const pixel = (session, x, y) => [...session.canvas.getContext('2d').getImageData(x, y, 1, 1).data]
+const alpha = (session, x, y) => pixel(session, x, y)[3]
+const tip = (width, height, values, spacing) => ({ width, height, mask: Uint8Array.from(values), spacing })
+const solid = (width, height, spacing) => tip(width, height, new Uint8Array(width * height).fill(255), spacing)
+const brush = { size: 3, opacity: 1, flow: 1, hardness: 0, color: '#00ff00', pressureSize: false, pressureOpacity: false,
+  tip: tip(3, 2, [255, 0, 128, 64, 255, 0]) }
+
+function newSlice(width = 48, height = 48) {
+  const assets = new Assets()
+  const image = canvasOf(width, height)
+  const ctx = image.getContext('2d')
+  ctx.fillStyle = '#ff0000'
+  ctx.fillRect(0, 0, 1, 1)
+  assets.addImage('slice', { image, width, height })
+  const att = { type: 'region', path: 'slice', width, height }
+  return { assets, att, session: createSliceSession(assets, att) }
+}
+
+try {
+  const { session } = newSlice()
+  const footprint = brushFootprint(brush, 1)
+  check(footprint.width === 3 && footprint.height === 2, '笔尖保留样本纵横比')
+  beginStroke(session)
+  stampAt(session, 12.5, 12, 1, brush)
+  endStroke(session)
+  check(pixel(session, 11, 11).join() === '0,255,0,255', '用当前颜色给不透明像素着色')
+  check(alpha(session, 12, 11) === 0 && alpha(session, 13, 12) === 0, '透明笔尖像素不着色')
+  check(alpha(session, 13, 11) === 128 && alpha(session, 11, 12) === 64, '保留灰度和样本方向')
+  check(undoStroke(session) && alpha(session, 11, 11) === 0 && !session.dirty, '撤销采样笔画')
+  check(redoStroke(session) && alpha(session, 11, 11) === 255 && session.dirty, '重做采样笔画')
+  stampAt(session, 12.5, 16, 1, { ...brush, color: '#0000ff' })
+  check(pixel(session, 11, 15).join() === '0,0,255,255', '同一笔尖可换色')
+  stampAt(session, 12.5, 20, 0.5, { ...brush, opacity: 0.8, flow: 0.5, pressureOpacity: true })
+  check(Math.abs(alpha(session, 11, 19) - 59) <= 2, '笔尖灰度与不透明度、流量和压感相乘')
+  const pressureFootprint = brushFootprint({ ...brush, size: 30, pressureSize: true }, 0.5)
+  check(Math.abs(pressureFootprint.width - 17.7) < 1e-6 && Math.abs(pressureFootprint.height - 11.8) < 1e-6, '笔尖压感缩放两轴')
+
+  const byPath = newSlice().session
+  const byEvent = newSlice().session
+  const dotted = { ...brush, size: 4, opacity: 0.5, tip: solid(4, 4, 2) }
+  beginStroke(byPath)
+  stampPath(byPath, [[24, 30], [56, 30]], dotted)
+  endStroke(byPath)
+  beginStroke(byEvent)
+  stampAt(byEvent, 24, 30, 1, dotted)
+  for (let x = 24; x < 56; x++) stampLine(byEvent, x, 30, x + 1, 30, 1, 1, dotted)
+  endStroke(byEvent)
+  for (let x = 20; x <= 60; x++) check(alpha(byPath, x, 30) === alpha(byEvent, x, 30), '高频指针事件不重复落笔')
+  check(alpha(byEvent, 24, 30) > 0 && alpha(byEvent, 28, 30) === 0 && alpha(byEvent, 32, 30) > 0, '读取导入间距')
+
+  const narrow = newSlice().session
+  const narrowBrush = { ...brush, size: 24, tip: solid(2, 12), spacing: 0.25 }
+  stampPath(narrow, [[24, 36], [50, 36]], narrowBrush)
+  for (let x = 24; x < 50; x++) check(alpha(narrow, x, 36) > 0, '窄笔尖跨短轴不断线')
+
+  const { assets, att } = newSlice(8, 10)
+  const state = new State()
+  state.loadDoc({ bones: [{ name: 'root' }], slots: [{ name: 's', bone: 'root', attachment: 'slice' }],
+    skins: [{ name: 'default', attachments: { s: { slice: att } } }], animations: {} }, assets)
+  const boundary = state.openSliceSession('s')
+  const original = { ...boundary.original }
+  const oldCanvasWidth = boundary.canvas.width
+  const masked = { ...brush, size: 16, tip: tip(2, 16, Array.from({ length: 32 }, (_, i) => i === 17 ? 255 : 0)) }
+  beginStroke(boundary)
+  stampAt(boundary, original.x + 3, 2, 1, masked)
+  endStroke(boundary)
+  check(boundary.canvas.width === oldCanvasWidth && boundary.original.y > original.y, '矩形笔尖仅向需要的方向扩展')
+  const used = usedBounds(boundary)
+  const committed = state.applySliceSession(boundary)
+  check(committed.ok && used.w === 8 && used.h === 24 && committed.width === 8 && committed.height === 24, '提交仅裁切透明空边并保留原片')
+  const committedPixel = committed.canvas.getContext('2d').getImageData(3, 0, 1, 1).data
+  check([...committedPixel].join() === '0,255,0,255', '提交保留实际着色像素')
+
+  const limited = newSlice().session
+  limited.maxSide = limited.canvas.width
+  check(stampLine(limited, -1000000, 35, 20, 35, 1, 1, narrowBrush) && alpha(limited, 16, 35) > 0, '外扩受限仍从画布边缘落笔')
+  const originalPixel = { ...limited.original }
+  stampAt(limited, originalPixel.x + 0.5, originalPixel.y + 0.5, 1, { ...brush, size: 4, hardness: 1, eraser: true, tip: tip(1, 1, [0]) })
+  check(alpha(limited, originalPixel.x, originalPixel.y) === 0 && limited.canvas.width === limited.maxSide, '橡皮继续采用圆形并且不扩边')
+
+  const largeTip = { width: 1280, height: 640, mask: Uint8Array.from({ length: 1280 * 640 }, (_, i) => i % 2 ? 255 : 0) }
+  const largeSample = newSlice(160, 160).session
+  stampAt(largeSample, 125, 125, 1, { ...brush, size: 160, tip: largeTip })
+  check(Math.abs(alpha(largeSample, 125, 125) - 128) <= 1, '缩小高分辨率笔尖时保留细纹的透明度')
+
+  result.dataset.status = 'pass'
+  result.textContent = '切片采样笔尖回归通过'
+} catch (error) {
+  result.dataset.status = 'fail'
+  result.textContent = error.stack
+  throw error
+}
+</script>

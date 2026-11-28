@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>切片编辑回归</title>
+<link rel="stylesheet" href="../src/slice-editor.css">
+<button id="launch">切片编辑</button>
+<pre id="result" data-status="pending">运行中</pre>
+<script type="module">
+import { Assets } from '../src/core/assets.js'
+import { canvasOf, beginStroke, endStroke, stampAt, stampLine } from '../src/core/sliceedit.js'
+import { regionToCanvas } from '../src/core/automsh.js'
+import { SliceEditor } from '../src/editor/slice-editor.js'
+import { Panels } from '../src/editor/panels.js'
+import { State } from '../src/editor/state.js'
+import { Viewport } from '../src/editor/viewport.js'
+import { regionUV } from '../src/render/renderer.js'
+
+const result = document.getElementById('result')
+const launch = document.getElementById('launch')
+const check = (condition, message) => { if (!condition) throw Error(message) }
+const rgba = (canvas, x, y) => [...canvas.getContext('2d').getImageData(x, y, 1, 1).data].join(',')
+const brush = { size: 2, opacity: 1, flow: 1, hardness: 1, color: '#0000ff' }
+const texture = (color, width = 8, height = 8) => {
+  const canvas = canvasOf(width, height)
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, width, height)
+  return canvas
+}
+const stateFor = (assets, atts) => {
+  const state = new State()
+  state.loadDoc({ bones: [{ name: 'root' }], slots: [{ name: 's', bone: 'root', attachment: Object.keys(atts)[0] }],
+    skins: [{ name: 'default', attachments: { s: atts } }], animations: {} }, assets)
+  return state
+}
+const stroke = (session, x, y) => {
+  beginStroke(session)
+  stampAt(session, session.original.x + x, session.original.y + y, 1, brush)
+  endStroke(session)
+}
+const key = (target, key, ctrlKey = false, shiftKey = false) =>
+  target.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, shiftKey, bubbles: true, cancelable: true }))
+const addImage = (assets, name, image) => assets.addImage(name, { image, width: image.width, height: image.height })
+
+try {
+  const assets = new Assets()
+  addImage(assets, 'slice', texture('red'))
+  const state = stateFor(assets, { part: { type: 'region', path: 'slice', width: 16, height: 16 } })
+  const editor = new SliceEditor({ state, onApply: (session) => state.applySliceSession(session) })
+  state.sel.slot = 's'
+  launch.dataset.act = 'edit-slice'
+  const app = { editSlice: (asset) => editor.open(asset ? state.openSliceForRegion(asset) : state.openSliceSession()) }
+  launch.onclick = (event) => Panels.prototype.onInspAction.call({ state, app }, event)
+  launch.focus()
+  launch.click()
+  check(editor.isOpen() && document.activeElement === editor.display, '切片窗口应打开并取得焦点')
+  const control = (selector) => editor.root.querySelector(selector)
+  check(control('[data-tool="brush"]').getAttribute('aria-pressed') === 'true' && control('[data-act="apply"]').disabled,
+    '应该读得到当前工具，未修改时禁用应用')
+  check(editor.display.getAttribute('aria-describedby') === 'slice-key-help', '应能从画布取得键盘编辑说明')
+  const numericSize = control('#slice-size-number')
+  numericSize.value = '5'
+  numericSize.dispatchEvent(new Event('input', { bubbles: true }))
+  check(editor.brush.size === 5 && control('#slice-size').getAttribute('aria-valuetext') === '5 像素', '精确数字输入应同步滑杆读数')
+  key(editor.display, 'e')
+  check(editor.brush.size === 32 && control('[data-tool="eraser"]').getAttribute('aria-pressed') === 'true', '橡皮应使用独立笔尖')
+  editor.setSize(10)
+  key(editor.display, 'b')
+  check(editor.brush.size === 5, '切回画笔应保持原大小')
+
+  const colorPanel = control('.slice-color-panel')
+  const stage = editor.stage.getBoundingClientRect()
+  const panelBounds = colorPanel?.getBoundingClientRect()
+  check(panelBounds?.width > 0 && panelBounds.height > 0, '打开切片即可看到取色面板')
+  if (matchMedia('(min-width: 900px)').matches) {
+    check(panelBounds.left >= stage.right - 1 && panelBounds.top < stage.bottom, '宽屏取色面板应在画布右侧')
+  }
+  const hex = control('#slice-hex')
+  const nativeColor = control('#slice-color')
+  const palette = control('#slice-palette')
+  const swatches = () => [...control('#slice-palette').querySelectorAll('[data-color]')].map((node) => node.dataset.color)
+  check(colorPanel.contains(hex) && colorPanel.contains(palette) && swatches().length === 0,
+    '面板内的色板应为空，打开切片时不插入预设色或取样色')
+
+  const slide = (name, value, expected) => {
+    const input = colorPanel.querySelector(`input[type="range"][name="${name}"]`)
+    check(input?.getBoundingClientRect().width > 0 && !input.disabled, `${name} 滑块应常驻可用`)
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    check(editor.brush.color === expected && hex.value === expected && nativeColor.value === expected,
+      `${name} 滑块应实时同步画笔、十六进制和系统取色器`)
+    return input
+  }
+  nativeColor.value = '#ff0000'
+  nativeColor.dispatchEvent(new Event('input', { bubbles: true }))
+  const hue = slide('hue', 120, '#00ff00')
+  const saturation = slide('saturation', 50, '#80ff80')
+  const brightness = slide('brightness', 50, '#408040')
+  hex.value = '#oops'
+  hex.dispatchEvent(new Event('change', { bubbles: true }))
+  check(hex.getAttribute('aria-invalid') === 'true' && control('#slice-color-error').textContent.trim() && editor.brush.color === '#408040',
+    '无效的十六进制颜色应提示并保留当前画笔颜色')
+  hex.value = '#ace'
+  hex.dispatchEvent(new Event('change', { bubbles: true }))
+  check(editor.brush.color === '#aaccee' && nativeColor.value === '#aaccee' && hex.getAttribute('aria-invalid') !== 'true',
+    '十六进制编辑应同步拾色器并清除提示状态')
+  check(hue.valueAsNumber === 210 && saturation.valueAsNumber === 29 && brightness.valueAsNumber === 93,
+    '十六进制编辑应更新三个 HSB 滑块')
+  check(swatches().length === 0, '直接取色只改画笔颜色')
+  colorPanel.querySelector('[data-act="add-swatch"]').click()
+  check(swatches().join() === '#aaccee', '点击加入色板才保存当前颜色')
+
+  editor.action('actual')
+  const anchor = { clientX: Math.round(stage.left + stage.width / 2 + 9), clientY: Math.round(stage.top + stage.height / 2 - 8) }
+  const beforeZoom = editor.point(anchor)
+  editor.stage.dispatchEvent(new WheelEvent('wheel', { ...anchor, ctrlKey: true, deltaY: -110, bubbles: true, cancelable: true }))
+  const afterZoom = editor.point(anchor)
+  check(editor.zoom > 1 && Math.abs(beforeZoom.x - afterZoom.x) < .01 && Math.abs(beforeZoom.y - afterZoom.y) < .01,
+    '滚轮放大应保留鼠标下的切片坐标')
+  key(editor.display, 'h')
+  const oldOffset = editor.offset.x
+  editor.display.setPointerCapture = () => {} // 合成指针事件不注册浏览器指针捕获。
+  const hand = { ...anchor, pointerId: 2, pointerType: 'mouse', bubbles: true }
+  editor.display.dispatchEvent(new PointerEvent('pointerdown', hand))
+  editor.display.dispatchEvent(new PointerEvent('pointermove', { ...hand, clientX: hand.clientX + 22 }))
+  editor.display.dispatchEvent(new PointerEvent('pointerup', hand))
+  check(editor.offset.x === oldOffset + 22 && !editor.session.dirty, '平移只移动视图')
+  key(editor.display, 'b')
+  editor.action('fit')
+  editor.mergePalette([{ r: 1, g: 2, b: 3, name: 'Kim "red" & blue' }])
+  check(editor.paletteEl.querySelector('[data-color="#010203"]').title === '#010203 · Kim "red" & blue', '色板名称应保持为普通文本')
+  let globalUndo = 0
+  document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.key === 'z') globalUndo++ })
+  const { x, y } = editor.session.original
+  const bounds = editor.display.getBoundingClientRect()
+  const pointer = { bubbles: true, pointerId: 1, pointerType: 'mouse',
+    clientX: bounds.left + (x + 4) * bounds.width / editor.display.width,
+    clientY: bounds.top + (y + 4) * bounds.height / editor.display.height }
+  Object.assign(editor.brush, brush)
+  editor.display.dispatchEvent(new PointerEvent('pointerdown', pointer))
+  editor.display.dispatchEvent(new PointerEvent('pointerup', pointer))
+  check(editor.session.dirty, '笔画应提交到切片会话')
+  key(editor.display, 'z', true)
+  check(!editor.session.dirty && globalUndo === 0, '切片撤销应恢复干净状态且不触发全局撤销')
+  key(editor.display, 'y', true)
+  check(editor.session.dirty, 'Ctrl+Y 应在切片会话重做')
+  const historyBeforeKeyboard = editor.session.history.length
+  key(editor.display, 'ArrowRight')
+  check(control('#slice-key-coordinate').textContent.includes('横坐标'), '键盘移动应提供可朗读的位置反馈')
+  key(editor.display, 'Enter', false, true)
+  key(editor.display, 'ArrowDown')
+  key(editor.display, 'ArrowDown')
+  key(editor.display, 'Enter', false, true)
+  check(!editor.last && editor.session.history.length === historyBeforeKeyboard + 1 && !editor.cursorEl.hidden,
+    '连续键盘画笔应合成一次可撤销笔画')
+  key(editor.display, 'i')
+  key(editor.display, 'Enter')
+  check(control('#slice-note').textContent.includes('已取色') && editor.tool === 'brush', '键盘可完成取色并回到画笔')
+  const nativeConfirm = window.confirm
+  let cancelled = 0
+  window.confirm = () => (++cancelled, false)
+  key(editor.display, 'Escape')
+  window.confirm = nativeConfirm
+  check(cancelled === 1 && editor.isOpen(), '拒绝放弃时应保留笔画')
+  editor.root.querySelector('[data-act="apply"]').click()
+  check(!editor.isOpen() && document.activeElement === launch, '应用后应关闭并把焦点交还打开按钮')
+  const painted = state.assets.findImage('slice').image
+  check(rgba(painted, 4, 4) !== '255,0,0,255', '切片像素应已更新')
+  check(state.doc.skins[0].attachments.s.part.width === 16, '区内绘制应保持附件尺寸')
+  state.undo()
+  check(rgba(state.assets.findImage('slice').image, 4, 4) === '255,0,0,255', '工程撤销应恢复原像素')
+  state.redo()
+  check(state.assets.findImage('slice').image === painted, '工程重做应恢复已应用的像素')
+
+  editor.open(state.openSliceSession('s'))
+  check(swatches().includes('#aaccee'), '重新打开切片时保留手动加入的颜色')
+  editor.setSize(10)
+  const originBefore = editor.offset.x + editor.session.original.x * editor.zoom
+  const board = editor.display.getBoundingClientRect()
+  const pen = { clientX: Math.round(board.left + board.width / 2), clientY: Math.round(board.top + board.height / 2),
+    pointerId: 4, pointerType: 'pen', pressure: .4, bubbles: true }
+  editor.display.dispatchEvent(new PointerEvent('pointerdown', pen))
+  editor.refreshCursor()
+  check(control('#slice-coordinate').textContent.includes('压感 40%') && parseFloat(editor.cursorEl.style.width) < editor.zoom * 10,
+    '笔尖光标应跟随数位笔压力')
+  editor.display.dispatchEvent(new PointerEvent('pointerup', pen))
+  editor.action('undo')
+  const edge = { clientX: Math.round(board.left + editor.zoom), clientY: Math.round(board.top + board.height / 2),
+    pointerId: 3, pointerType: 'mouse', bubbles: true }
+  const oldCanvasWidth = editor.session.canvas.width
+  editor.display.dispatchEvent(new PointerEvent('pointerdown', edge))
+  editor.display.dispatchEvent(new PointerEvent('pointerup', edge))
+  const originAfter = editor.offset.x + editor.session.original.x * editor.zoom
+  check(editor.session.canvas.width > oldCanvasWidth && Math.abs(originBefore - originAfter) < .01, '画布外扩时原切片在视图中的位置应保持不变')
+  editor.action('undo')
+  check(editor.session.canvas.width === oldCanvasWidth && Math.abs(editor.offset.x + editor.session.original.x * editor.zoom - originBefore) < .01,
+    '撤销外扩应保持原切片在视图中的位置')
+  editor.close()
+
+  const erasing = state.openSliceSession('s')
+  const xEnd = erasing.original.x + 4.5, yEnd = erasing.original.y + 4.5
+  const oldEraserWidth = erasing.canvas.width
+  stampLine(erasing, -200, yEnd, xEnd, yEnd, 1, 1, { ...brush, size: 8, eraser: true })
+  check(erasing.canvas.width === oldEraserWidth && rgba(erasing.canvas, Math.floor(xEnd), Math.floor(yEnd)).endsWith(',0'),
+    '跨过画布边缘的橡皮笔画应擦除像素且保持尺寸')
+
+  const stale = state.openSliceSession('s')
+  stroke(stale, 4, 4)
+  const freshAssets = new Assets()
+  addImage(freshAssets, 'slice', texture('green'))
+  state.loadDoc(state.doc, freshAssets)
+  check(!state.applySliceSession(stale).ok && rgba(state.assets.findImage('slice').image, 4, 4) === '0,128,0,255', '旧会话不能覆盖后打开的工程')
+
+  const pivot = stateFor(freshAssets, { part: { type: 'region', path: 'slice', width: 16, height: 8, x: 10, y: 20, rotation: 90, scaleX: 2 } })
+  const extended = pivot.openSliceSession('s')
+  stroke(extended, -4, 4)
+  const growth = pivot.applySliceSession(extended)
+  const part = pivot.doc.skins[0].attachments.s.part
+  const oldCenterU = (growth.left + 4) / growth.width
+  check(growth.expanded && Math.abs(part.x - 10) < 1e-6 &&
+    Math.abs(part.y + (oldCenterU - .5) * part.width * part.scaleX - 20) < 1e-6, '旋转缩放的区域外扩后应保持原像素在骨骼局部坐标的位置')
+
+  const frames = new Assets()
+  frames.addRegions([{ name: 's', page: 'source', x: 0, y: 0, width: 8, height: 8 }],
+    [{ name: 'source', width: 8, height: 8, image: texture('yellow') }])
+  addImage(frames, 'red', await createImageBitmap(texture('red')))
+  addImage(frames, 'blue', await createImageBitmap(texture('blue')))
+  const quick = stateFor(frames, { a: { type: 'region', path: 'red', width: 8, height: 8 }, b: { type: 'region', path: 'blue', width: 8, height: 8 } })
+  quick.sel.slot = 's'
+  quick.brush = { size: 3, opacity: 1, color: '#00ff00' }
+  const viewport = { state: quick, draw() {} }
+  Viewport.prototype.startPaint.call(viewport, { x: 0, y: 0 }, { pressure: 1 })
+  const first = quick.doc.skins[0].attachments.s.a.path
+  const firstPixel = rgba(quick.assets.findImage(first).image, 4, 4)
+  quick.setSlotAttachment('s', 'b')
+  Viewport.prototype.startPaint.call(viewport, { x: 0, y: 0 }, { pressure: 1 })
+  const second = quick.doc.skins[0].attachments.s.b.path
+  check(first !== second && rgba(quick.assets.findImage(first).image, 4, 4) === firstPixel, '同槽位的不同帧应使用分离画布')
+  check(quick.assets.resolve(first).kind === 'image' && quick.assets.resolve(second).kind === 'image', '同名子串的图集切片不能抢占实际画笔素材')
+  check(!quick.assets.findImage('red').image.getContext && !quick.assets.findImage('blue').image.getContext, '画笔不能改写原始位图')
+  quick.undo()
+  check(quick.doc.skins[0].attachments.s.b.path === 'blue' && !quick.assets.images.has(second), '撤销画笔应恢复附件绑定和资源')
+  quick.redo()
+  check(quick.doc.skins[0].attachments.s.b.path === second && quick.assets.images.has(second), '重做画笔应恢复路径和资源')
+
+  const atlas = new Assets()
+  const page = { name: 'atlas.png', width: 16, height: 16, image: texture('red', 16, 16) }
+  atlas.addRegions([{ name: 'frame', page: page.name, x: 4, y: 4, width: 4, height: 4 }], [page])
+  const dst = stateFor(atlas, { f: { type: 'mesh', path: '__page0', dstRegion: 'frame',
+    dstFrameBox: { x: 2, y: 3, w: 4, h: 4 }, dstExportRect: { x: 4, y: 4, w: 4, h: 4 },
+    uvs: [0.25, 0.25, 0.5, 0.25, 0.25, 0.5], vertices: [-2, 2, 2, 2, -2, -2], triangles: [0, 1, 2] } })
+  const dstSession = dst.openSliceSession('s')
+  stroke(dstSession, 2, 2)
+  check(dst.applySliceSession(dstSession).ok && dst.doc.skins[0].attachments.s.f.uvs.join() === '0,0,1,0,0,1', 'DST 区内重绘应重映射 UV')
+
+  const quantized = stateFor(atlas, { f: { type: 'mesh', path: '__page0', dstRegion: 'frame',
+    dstFrameBox: { x: 2, y: 3, w: 4, h: 4 }, dstExportRect: { x: 4, y: 4, w: 4, h: 4 },
+    uvs: [.25, .25, .2525, .25, .25, .2525, .5, .25, .25, .5],
+    vertices: [0, 0, .045, 0, 0, -.04, 4, 0, 0, -4], triangles: [0, 1, 2, 0, 3, 4] } })
+  const border = quantized.openSliceSession('s')
+  stroke(border, -3, 2)
+  const dstGrowth = quantized.applySliceSession(border)
+  const frame = quantized.doc.skins[0].attachments.s.f
+  check(dstGrowth.expanded && frame.dstFrameBox.x === 2 && Math.abs(frame.vertices[0] + dstGrowth.left) < 1e-6,
+    'DST 小三角形的 UV 量化不应挡住外扩或移动原坐标')
+
+  const colors = canvasOf(16, 16)
+  const ctx = colors.getContext('2d')
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    ctx.fillStyle = `rgb(${x * 14},${y * 14},0)`
+    ctx.fillRect(x, y, 1, 1)
+  }
+  for (const degrees of [0, 90, 180, 270]) {
+    const region = { x: 4, y: 4, u: .25, v: .25, width: 3, height: 2, originalWidth: 8, originalHeight: 9, offsetX: 1, offsetY: 2, degrees }
+    const extracted = regionToCanvas(region, { image: colors }).canvas
+    for (let y = 5; y < 7; y++) for (let x = 1; x < 4; x++) {
+      const [u, v] = regionUV(region, 16, 16, (x + .5) / 8, (y + .5) / 9)
+      check(rgba(extracted, x, y) === rgba(colors, Math.floor(u * 16), Math.floor(v * 16)), `提取的 ${degrees}° 裁边区域应与渲染 UV 一致`)
+    }
+  }
+  result.dataset.status = 'pass'
+  result.textContent = '切片编辑回归通过'
+} catch (error) {
+  result.dataset.status = 'fail'
+  result.textContent = error.stack
+  throw error
+}
+</script>

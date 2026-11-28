@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>切片视图旋转回归</title>
+<link rel="stylesheet" href="../src/slice-editor.css">
+<button id="launch">打开切片</button>
+<pre id="result" data-status="pending">运行中</pre>
+<script type="module">
+import { Assets } from '../src/core/assets.js'
+import { canvasOf } from '../src/core/sliceedit.js'
+import { State } from '../src/editor/state.js'
+import { SliceEditor } from '../src/editor/slice-editor.js'
+
+const result = document.getElementById('result')
+const check = (condition, note) => { if (!condition) throw new Error(note) }
+const roundPixel = (p) => ({ x: Math.floor(p.x), y: Math.floor(p.y) })
+const rgba = (canvas, p) => [...canvas.getContext('2d').getImageData(p.x, p.y, 1, 1).data].join(',')
+const near = (a, b, epsilon = 0.01) => Math.hypot(a.x - b.x, a.y - b.y) < epsilon
+
+try {
+  const state = new State()
+  const assets = new Assets()
+  const image = canvasOf(32, 20)
+  const ctx = image.getContext('2d')
+  ctx.fillStyle = '#ff0000'
+  ctx.fillRect(0, 0, 32, 20)
+  assets.addImage('art', { image, width: 32, height: 20 })
+  state.loadDoc({ bones: [{ name: 'root' }], slots: [{ name: 's', bone: 'root', attachment: 'art' }],
+    skins: [{ name: 'default', attachments: { s: { art: { type: 'region', width: 32, height: 20 } } } }], animations: {} }, assets)
+  const editor = new SliceEditor({ state, onApply: (session) => state.applySliceSession(session) })
+  const launch = document.getElementById('launch')
+  launch.onclick = () => editor.open(state.openSliceSession('s'))
+  launch.click()
+  const control = (selector) => editor.root.querySelector(selector)
+  const button = (action) => control('[data-act="' + action + '"]')
+  const key = (key) => editor.display.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+
+  // 从实际浏览器样式读取变换矩阵，验证输入对应屏幕上实际看见的像素。
+  const client = ({ x, y }) => {
+    const stage = editor.stage.getBoundingClientRect()
+    const matrix = new DOMMatrix(getComputedStyle(editor.board).transform)
+    const p = matrix.transformPoint({ x: x * editor.zoom, y: y * editor.zoom })
+    return { x: stage.left + p.x, y: stage.top + p.y }
+  }
+  let pointerId = 0
+  const stroke = (start, end = start, pressure = 1) => {
+    const id = ++pointerId
+    const dispatch = (type, pt) => {
+      const p = client(pt)
+      editor.display.dispatchEvent(new PointerEvent(type, { clientX: Math.round(p.x), clientY: Math.round(p.y),
+        pointerId: id, pointerType: 'pen', pressure, bubbles: true }))
+    }
+    editor.display.setPointerCapture = () => {} // 合成事件没有浏览器指针捕获记录。
+    dispatch('pointerdown', start)
+    if (end !== start) dispatch('pointermove', end)
+    dispatch('pointerup', end)
+  }
+
+  button('rotation-toggle').click()
+  check(button('rotation-toggle').getAttribute('aria-expanded') === 'true' && !control('#slice-rotation-controls').hidden, '应展开旋转控件')
+  const centerPixel = editor.stageToCanvas(editor.viewCenter())
+  button('rotate-right').click()
+  check(editor.rotation === 90 && near(centerPixel, editor.stageToCanvas(editor.viewCenter())), '应围绕视图中心旋转 90°')
+  button('rotate-left').click()
+  check(editor.rotation === 0 && !editor.session.dirty && !editor.session.history.length, '视图旋转不能修改像素或历史')
+
+  editor.angleRange.value = '31'
+  editor.angleRange.dispatchEvent(new Event('input', { bubbles: true }))
+  check(editor.rotation === 31 && editor.angleNumber.value === '31', '滑块应能改变角度')
+  editor.angleNumber.value = '37.5'
+  editor.angleNumber.dispatchEvent(new Event('input', { bubbles: true }))
+  check(editor.rotation === 37.5 && control('#slice-angle').textContent.includes('37.5'), '应支持小数角度')
+  editor.fit()
+  const origin = editor.session.original
+  const first = { x: origin.x + 8.5, y: origin.y + 4.5 }
+  const last = { x: origin.x + 20.5, y: origin.y + 12.5 }
+  const screen = client(last)
+  const anchor = { x: screen.x - editor.stage.getBoundingClientRect().left, y: screen.y - editor.stage.getBoundingClientRect().top }
+  editor.setZoom(editor.zoom * 1.2, anchor)
+  check(near(screen, client(last)), '旋转后仍应围绕鼠标位置缩放')
+  editor.panBy(18, -12)
+  check(near({ x: screen.x + 18, y: screen.y - 12 }, client(last)), '旋转后仍应沿屏幕坐标平移')
+  Object.assign(editor.brush, { size: 6, opacity: 1, flow: 1, hardness: 1, pressureSize: false, color: '#0000ff' })
+  stroke(first, last, .75)
+  check(rgba(editor.session.canvas, roundPixel(first)) === '0,0,255,255' && rgba(editor.session.canvas, roundPixel(last)) === '0,0,255,255', '旋转后笔画应落在原图的对应像素')
+
+  editor.setRotation(90)
+  editor.cursor = { ...last, type: 'keyboard', p: 1 }
+  key('ArrowRight')
+  check(editor.cursor.x === last.x && editor.cursor.y === last.y - 1, '90° 旋转后向右键应沿屏幕向右移动一个像素')
+  const beforeGrowth = client(editor.session.original)
+  const previousWidth = editor.session.canvas.width
+  stroke({ x: 1, y: editor.session.original.y + 4.5 })
+  check(editor.session.canvas.width > previousWidth && near(beforeGrowth, client(editor.session.original)), '旋转下扩边应保持原切片在屏幕上的位置')
+  button('undo').click()
+  check(editor.session.canvas.width === previousWidth && near(beforeGrowth, client(editor.session.original)) && editor.rotation === 90, '撤销外扩应保持旋转和像素锚点')
+  key('r')
+  check(editor.rotation === 0 && control('#slice-angle').textContent === '0°' && rgba(editor.session.canvas, roundPixel(last)) === '0,0,255,255', '复位应保留画好的像素')
+  button('apply').click()
+  const applied = state.assets.findImage('art')
+  check(applied.width === 32 && applied.height === 20 && rgba(applied.image, { x: 20, y: 12 }) === '0,0,255,255', '应用后的资源应保持原始尺寸与像素方向')
+
+  result.dataset.status = 'pass'
+  result.textContent = '切片旋转、鼠标与键盘绘制、扩边撤销、复位和应用回归通过'
+} catch (error) {
+  result.dataset.status = 'fail'
+  result.textContent = error.stack
+  throw error
+}
+</script>

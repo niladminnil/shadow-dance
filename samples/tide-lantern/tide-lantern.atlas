@@ -1,0 +1,103 @@
+tide-lantern.png
+size: 500,383
+format: RGBA8888
+filter: Linear,Linear
+repeat: none
+shell
+  rotate: false
+  xy: 4, 4
+  size: 246, 144
+  orig: 246, 144
+  offset: 0, 0
+  index: -1
+glass
+  rotate: false
+  xy: 260, 4
+  size: 186, 115
+  orig: 186, 115
+  offset: 0, 0
+  index: -1
+heart
+  rotate: false
+  xy: 4, 159
+  size: 86, 86
+  orig: 86, 86
+  offset: 0, 0
+  index: -1
+aura
+  rotate: false
+  xy: 101, 154
+  size: 128, 122
+  orig: 128, 122
+  offset: 0, 0
+  index: -1
+foil-left
+  rotate: false
+  xy: 240, 153
+  size: 74, 43
+  orig: 74, 43
+  offset: 0, 0
+  index: -1
+foil-right
+  rotate: false
+  xy: 320, 153
+  size: 74, 43
+  orig: 74, 43
+  offset: 0, 0
+  index: -1
+beacon
+  rotate: false
+  xy: 403, 139
+  size: 90, 55
+  orig: 90, 55
+  offset: 0, 0
+  index: -1
+arm-upper
+  rotate: false
+  xy: 247, 206
+  size: 40, 80
+  orig: 40, 80
+  offset: 0, 0
+  index: -1
+arm-lower
+  rotate: false
+  xy: 295, 206
+  size: 39, 65
+  orig: 39, 65
+  offset: 0, 0
+  index: -1
+probe
+  rotate: false
+  xy: 341, 206
+  size: 43, 49
+  orig: 43, 49
+  offset: 0, 0
+  index: -1
+thread-upper
+  rotate: false
+  xy: 4, 288
+  size: 34, 87
+  orig: 34, 87
+  offset: 0, 0
+  index: -1
+thread-lower
+  rotate: false
+  xy: 48, 288
+  size: 32, 76
+  orig: 32, 76
+  offset: 0, 0
+  index: -1
+thread-tip
+  rotate: false
+  xy: 89, 288
+  size: 29, 44
+  orig: 29, 44
+  offset: 0, 0
+  index: -1
+signal-ring
+  rotate: false
+  xy: 131, 278
+  size: 99, 100
+  orig: 99, 100
+  offset: 0, 0
+  index: -1

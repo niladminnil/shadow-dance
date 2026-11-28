@@ -1,0 +1,9 @@
+dist/
+/pack/_deps/
+/pack/apply-update.cmd
+node_modules/
+.audit/
+.tmp/
+*.log
+*.tmp
+samples/**/_roundtrip*.json

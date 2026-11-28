@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" /><title>render test</title>
+<style>html,body{margin:0;background:#222}canvas{display:block;width:100vw;height:100vh}</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script type="module">
+import { normalizeDoc, animationDuration } from '../src/core/spine.js'
+import { Skeleton } from '../src/core/skeleton.js'
+import { Assets, imageFromUrl } from '../src/core/assets.js'
+import { Renderer } from '../src/render/renderer.js'
+
+const params = new URLSearchParams(location.search)
+const dir = params.get('dir') || 'paper-robot'
+const baseName = params.get('base') || dir
+const base = `/samples/${dir}/`
+const canvas = document.getElementById('c')
+const renderer = new Renderer(canvas)
+const assets = new Assets()
+const json = await (await fetch(base + baseName + '.json')).json()
+const doc = normalizeDoc(json)
+const skel = new Skeleton(doc)
+try {
+  const atlasText = await (await fetch(base + baseName + '.atlas')).text()
+  const png = await imageFromUrl(base + baseName + '.png')
+  assets.addAtlas(atlasText, { [baseName + '.png']: png })
+} catch (e) { console.warn('atlas 加载失败', e) }
+
+const anim = params.get('anim') || 'idle'
+const t = parseFloat(params.get('t') || '0.4')
+if (params.get('ik') === '0') {
+  skel.iks = []
+  skel.constraints = skel.constraints.filter(c => c.kind !== 'ik')
+}
+if (anim === 'setup') skel.resetPose()
+else skel.applyAnimationAtTime(anim, t)
+
+const cam = { x: 0, y: 0, zoom: 1 }
+function fit() {
+  const w = canvas.clientWidth, h = canvas.clientHeight
+  const b = skel.computeBounds()
+  cam.zoom = Math.min(w / b.w, h / b.h) * 0.9
+  cam.x = b.x + b.w / 2
+  cam.y = b.y + b.h / 2
+  window.__bounds = b
+}
+fit()
+window.__skel = skel
+window.__renderer = renderer
+window.__assets = assets
+window.__cam = cam
+window.__fit = fit
+
+function frame() {
+  renderer.begin(cam)
+  renderer.drawSkeleton(skel, assets, { showImages: true, meshFlipV: params.get('flip') === '1' })
+  document.title = `[${dir}] ${anim}@${t} draws=${renderer.stats.drawCalls} verts=${renderer.stats.vertices}`
+  requestAnimationFrame(frame)
+}
+frame()
+</script>
+</body>
+</html>

@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>画布背景回归</title>
+<link rel="stylesheet" href="../src/app.css">
+<div id="viewport" style="width:320px;height:240px"><canvas id="gl"></canvas><canvas id="overlay"></canvas></div>
+<pre id="result" data-status="pending">运行中</pre>
+<script type="module">
+import { Assets } from '../src/core/assets.js'
+import { unzip } from '../src/core/zip.js'
+import { State } from '../src/editor/state.js'
+import { Viewport } from '../src/editor/viewport.js'
+import { exportCurrentFramePng, exportFrames, saveProject, openProjectFile, snapshotPng } from '../src/editor/io.js'
+import { Renderer } from '../src/render/renderer.js'
+
+const result = document.getElementById('result')
+const check = (condition, message) => { if (!condition) throw new Error(message) }
+const createCanvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h })
+const pixels = async (blob) => {
+  const img = await createImageBitmap(blob)
+  const ctx = createCanvas(img.width, img.height).getContext('2d')
+  ctx.drawImage(img, 0, 0)
+  return (x, y) => [...ctx.getImageData(x, y, 1, 1).data]
+}
+const diff = (a, b) => Math.max(...a.map((value, i) => Math.abs(value - b[i])))
+
+try {
+  const image = createCanvas(20, 20)
+  const ctx = image.getContext('2d')
+  ctx.fillStyle = 'rgba(235,96,63,.5)'
+  ctx.fillRect(0, 0, 10, 20)
+  ctx.fillStyle = '#eb603f'
+  ctx.fillRect(10, 0, 10, 20)
+  const assets = new Assets()
+  assets.addImage('part', { image, width: 20, height: 20 })
+  const state = new State()
+  check(state.view.canvasBackground === 'dark-checker' && !state.dirty, '初始空白画布应默认显示深灰格子')
+  state.loadDoc({ bones: [{ name: 'root' }], slots: [{ name: 's', bone: 'root', attachment: 'part' }],
+    skins: [{ name: 'default', attachments: { s: { part: { type: 'region', width: 20, height: 20 } } } }],
+    animations: { idle: { duration: 1 } } }, assets)
+  check(state.view.canvasBackground === 'dark-checker' && !state.dirty, '新建工程应默认显示深灰格子')
+  state.cam = { x: 0, y: 0, zoom: 1 }
+  state.view.showBones = false
+  const overlay = document.getElementById('overlay')
+  const gl = document.getElementById('gl')
+  const renderer = new Renderer(gl)
+  const view = new Viewport(state, gl, overlay)
+  view.setRenderer(renderer)
+  const screenshot = async (guides = true) => pixels(await snapshotPng(renderer, guides ? overlay : null, 'viewport.png', { download: false }))
+  const dpr = view.dpr
+  const at = (image, x, y) => image(Math.floor(x * dpr), Math.floor(y * dpr))
+  const art = [235, 96, 63, 255]
+  // Test the checker pattern and composited artwork independently of the Canvas2D guides.
+  const checkerColors = (image, mode) => {
+    const first = at(image, 4, 4), second = at(image, 20, 4)
+    check(first[3] === 255 && second[3] === 255 && diff(first, second) > 12,
+      `${mode} 截图应包含可辨认的两种棋盘底色`)
+    check(diff(at(image, 4, 20), second) <= 1 && diff(at(image, 20, 20), first) <= 1 &&
+      diff(at(image, 36, 4), first) <= 1 && diff(at(image, 4, 36), first) <= 1,
+      `${mode} 棋盘格应在主视口横纵交替`)
+    return [first, second]
+  }
+
+  state.view.showGrid = false
+  view.draw()
+  const defaultTiles = checkerColors(await screenshot(false), '默认深灰')
+  check(state.setCanvasBackground(null), '应可显式选用跟随主题')
+  state.view.showGrid = true
+  view.draw()
+  check(at(await screenshot(), 24, 26).join(',') === '16,23,34,255', '跟随主题应显示原工作区颜色')
+  check(state.setCanvasBackground('#e8edf5') && state.dirty, '应用浅色背景应当标记工程有改动')
+  state.undo()
+  check(state.view.canvasBackground === null, '撤销应保留显式跟随主题')
+  state.redo()
+  view.draw()
+  const light = await screenshot()
+  const lightBackground = at(light, 24, 26)
+  check(lightBackground.join(',') === '232,237,245,255', '浅色选择应改变实际视口像素')
+  check(diff(at(light, 10.5, 26), lightBackground) > 28 && diff(at(light, 160.5, 26), lightBackground) > 100, '浅色背景的网格和原点轴应可读')
+  check(at(light, 164, 125).join(',') === '235,96,63,255', '更换背景仍应显示真实贴图')
+  check(diff(at(light, 164, 120.5), art) === 0, '不透明切片应完整遮住横轴')
+  const exposedAxis = at(light, 104, 120.5)
+  const overAxis = exposedAxis.map((value, i) => Math.round((value + art[i]) / 2))
+  check(diff(exposedAxis, lightBackground) > 100 && diff(at(light, 154, 120.5), overAxis) <= 3,
+    '半透明切片应与后方的横轴混合')
+  const overlayPixel = (x, y) => overlay.getContext('2d').getImageData(Math.floor(x * dpr), Math.floor(y * dpr), 1, 1).data
+  check(overlayPixel(104, 120.5)[3] === 0, '距离网格和原点轴应位于素材的渲染层下方')
+  state.sel.slot = 's'
+  view.draw()
+  check(overlayPixel(152, 110)[3] > 0, '切片选中轮廓应位于单独的前景叠加层')
+  state.sel.slot = null
+  state.view.showGrid = false
+  view.draw()
+  const noGrid = await screenshot()
+  check(diff(at(noGrid, 164, 120.5), art) === 0 && diff(at(noGrid, 104, 120.5), lightBackground) === 0,
+    '隐藏距离网格应移除横轴并保留切片像素')
+  state.view.showGrid = true
+  check(state.setCanvasBackground('#090d14'), '应可应用深色背景')
+  view.draw()
+  const dark = await screenshot()
+  const darkBackground = at(dark, 24, 26)
+  check(darkBackground.join(',') === '9,13,20,255' && diff(at(dark, 10.5, 26), darkBackground) > 28 &&
+    diff(at(dark, 160.5, 26), darkBackground) > 100, '深色背景的网格和原点轴应可读')
+
+  check(!state.setCanvasBackground('background-image:url(test)'), '状态层应拒绝无效颜色')
+  check(state.setCanvasBackground('AbC') && state.view.canvasBackground === '#aabbcc', '简写色值应规范化')
+  state.undo()
+  check(state.view.canvasBackground === '#090d14', '可撤销背景变更')
+  state.redo()
+  check(state.view.canvasBackground === '#aabbcc', '可重做背景变更')
+
+  state.view.showGrid = false
+  check(state.setCanvasBackground('light-checker'), '应可选浅色棋盘格')
+  view.draw()
+  const lightChecker = await screenshot(false)
+  const lightTiles = checkerColors(lightChecker, '浅色')
+  check(diff(at(lightChecker, 164, 125), art) === 0, '浅色棋盘格应位于素材下方')
+  const blended = at(lightChecker, 154, 125)
+  const expectedBlend = lightTiles[0].map((value, i) => Math.round((value + art[i]) / 2))
+  check(blended[3] === 255 && diff(blended, expectedBlend) <= 3, '截图应将半透明素材正确合成到棋盘格上')
+  check(state.setCanvasBackground('dark-checker'), '应可选深色棋盘格')
+  view.draw()
+  const darkChecker = await screenshot(false)
+  const darkTiles = checkerColors(darkChecker, '深色')
+  check(darkTiles.every((tile, i) => diff(tile, defaultTiles[i]) <= 1), '默认背景应与手动选中的深灰格子相同')
+  check(Math.min(...lightTiles.flatMap((tile) => tile.slice(0, 3))) -
+    Math.max(...darkTiles.flatMap((tile) => tile.slice(0, 3))) > 80,
+    '浅色和深色棋盘格应明显可区分')
+  check(diff(at(darkChecker, 164, 125), art) === 0, '深色棋盘格应位于素材下方')
+  const camera = state.cam
+  state.cam = { x: 27, y: -19, zoom: 2 }
+  view.draw()
+  const movedTiles = checkerColors(await screenshot(false), '平移缩放后的深色')
+  check(movedTiles.every((tile, i) => diff(tile, darkTiles[i]) <= 1), '棋盘格应固定在屏幕坐标中')
+  state.cam = camera
+
+  check(state.setCanvasBackground('gray-checker'), '应可选中灰格子')
+  view.draw()
+  const grayChecker = await screenshot(false)
+  const grayTiles = checkerColors(grayChecker, '中灰')
+  check(diff(grayTiles[0], [120, 120, 120, 255]) <= 1 && diff(grayTiles[1], [146, 146, 146, 255]) <= 1,
+    '截图应保留中灰格子的两个灰度')
+  check(diff(at(grayChecker, 164, 125), art) === 0, '中灰格子应位于素材下方')
+
+  state.undo()
+  view.draw()
+  check(state.view.canvasBackground === 'dark-checker' && diff(at(await screenshot(false), 4, 4), darkTiles[0]) <= 1,
+    '撤销中灰格子应恢复深灰格子及其视口底色')
+  state.redo()
+  view.draw()
+  check(state.view.canvasBackground === 'gray-checker' && diff(at(await screenshot(false), 4, 4), grayTiles[0]) <= 1,
+    '重做应恢复中灰格子及其视口底色')
+
+  const saved = await saveProject(state, { download: false })
+  const reopened = new State()
+  await openProjectFile(reopened, new File([saved.text], saved.name))
+  check(reopened.view.canvasBackground === 'gray-checker' && !reopened.dirty, '原生工程往返应恢复中灰格子')
+  const oldProject = JSON.parse(saved.text)
+  delete oldProject.view.canvasBackground
+  await openProjectFile(reopened, new File([JSON.stringify(oldProject)], saved.name))
+  check(reopened.view.canvasBackground === 'dark-checker' && !reopened.dirty, '缺少背景字段的旧工程应默认使用深灰格子')
+  reopened.undo()
+  check(reopened.view.canvasBackground === 'gray-checker', '撤销打开工程应恢复上一工程的中灰格子')
+  reopened.redo()
+  check(reopened.view.canvasBackground === 'dark-checker', '重做打开旧工程应恢复默认深灰格子')
+  const themedProject = { ...oldProject, view: { ...oldProject.view, canvasBackground: null } }
+  await openProjectFile(reopened, new File([JSON.stringify(themedProject)], saved.name))
+  check(reopened.view.canvasBackground === null && !reopened.dirty, '工程保存的显式 null 应继续跟随主题')
+  const themedSaved = await saveProject(reopened, { download: false })
+  check(JSON.parse(themedSaved.text).view.canvasBackground === null, '保存跟随主题的工程时应保留显式 null')
+
+  state.view.showImages = false
+  state.view.showGrid = true
+  view.draw()
+  const frame = await pixels(await exportCurrentFramePng(view, 'frame.png', { download: false }))
+  const frameAlpha = at(frame, 154, 125)[3]
+  check(at(frame, 24, 26)[3] === 0 && at(frame, 160.5, 26)[3] === 0 && diff(at(frame, 164, 125), art) === 0 &&
+    frameAlpha > 0 && frameAlpha < 255, '当前帧 PNG 应保留透明区域和半透明素材，并去掉棋盘格与编辑网格')
+  const restored = await screenshot()
+  check(diff(at(restored, 4, 4), grayTiles[0]) <= 1 && diff(at(restored, 20, 4), grayTiles[1]) <= 1 &&
+    grayTiles.some((tile) => diff(at(restored, 164, 125), tile) <= 1), '导出透明帧后应还原中灰格子与视口图片开关')
+  state.toggleSlotHidden('s')
+  const hiddenFrame = await pixels(await exportCurrentFramePng(view, 'frame.png', { download: false }))
+  check(at(hiddenFrame, 164, 125)[3] === 0, '透明帧应遵循隐藏的插槽')
+  state.toggleSlotHidden('s')
+  const sequence = await exportFrames(state, renderer, { download: false, fps: 1 })
+  const entries = await unzip(await sequence.blob.arrayBuffer())
+  const frames = Object.entries(entries).filter(([name]) => name.endsWith('.png'))
+  check(frames.length > 0 && frames.length === sequence.frames, '序列 ZIP 应包含全部 PNG 帧')
+  for (const [name, data] of frames) {
+    const rgba = await pixels(new Blob([data], { type: 'image/png' }))
+    check(rgba(0, 0)[3] === 0 && diff(rgba(Math.floor(sequence.width / 2) + 3, Math.floor(sequence.height / 2)), art) === 0,
+      `序列帧 ${name} 应保留透明背景与素材像素`)
+  }
+  result.dataset.status = 'pass'
+  result.textContent = '主视口棋盘背景、网格层级、工程往返与透明 PNG 回归通过'
+} catch (error) {
+  result.dataset.status = 'fail'
+  result.textContent = error.stack
+  throw error
+}
+</script>

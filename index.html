@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title data-i18n="text">影舞 v0.3 · 2D 骨骼动画编辑器</title>
+<link rel="icon" href="assets/logo-64.png" />
+<link rel="stylesheet" href="src/app.css" />
+<link rel="stylesheet" href="src/slice-editor.css" />
+</head>
+<body>
+<div id="app">
+  <nav data-i18n="aria-label" class="skip-links" aria-label="跳转工作区">
+    <a data-i18n="text" href="#viewport">跳到画布</a>
+    <a data-i18n="text" href="#timeline">跳到时间轴</a>
+    <a data-i18n="text" href="#inspector-panel">跳到属性</a>
+  </nav>
+  <header id="menubar">
+    <div data-i18n="title" class="brand" title="影舞 · 2D 骨骼动画编辑器">
+      <img class="brand-logo" src="assets/logo-64.png" alt="" />
+      <span data-i18n="text" class="brand-mark">影舞</span>
+      <span class="brand-ver">v0.3</span>
+    </div>
+    <nav data-i18n="aria-label" class="menu" aria-label="应用菜单">
+      <button data-i18n="text" type="button" data-menu="file" aria-haspopup="menu">文件</button>
+      <button data-i18n="text" type="button" data-menu="edit" aria-haspopup="menu">编辑</button>
+      <button data-i18n="text" type="button" data-menu="view" aria-haspopup="menu">视图</button>
+      <button data-i18n="text" type="button" data-menu="import" aria-haspopup="menu">导入</button>
+      <button data-i18n="text" type="button" data-menu="export" aria-haspopup="menu">导出</button>
+      <button data-i18n="text" type="button" data-menu="anim" aria-haspopup="menu">动画</button>
+      <button data-i18n="text" type="button" data-menu="help" aria-haspopup="menu">帮助</button>
+    </nav>
+    <div class="app-actions">
+      <button type="button" id="dst-resume" aria-haspopup="dialog" hidden></button>
+      <button data-i18n="title aria-label" type="button" id="btn-language" class="ghost icon" aria-label="界面语言" title="界面语言" aria-haspopup="dialog"><span aria-hidden="true">🌐</span></button>
+      <button data-i18n="text" type="button" id="btn-huowan" class="ai-launch" aria-expanded="false">AI 助手</button>
+      <button data-i18n="title text" type="button" id="btn-help" class="ghost" title="快捷键与帮助">快捷键</button>
+    </div>
+  </header>
+
+  <div id="workspace">
+    <main data-i18n="aria-label" id="center" aria-label="动画工作区">
+      <div data-i18n="aria-label" id="toolbar" aria-label="画布工具" role="group">
+        <div data-i18n="aria-label" class="tool-group" role="group" aria-label="编辑工具">
+          <button data-i18n="title text" type="button" data-tool="select" class="active" aria-pressed="true" aria-keyshortcuts="Q" title="选择 (Q)">选择<kbd aria-hidden="true">Q</kbd></button>
+          <button data-i18n="title text" type="button" data-tool="translate" aria-pressed="false" aria-keyshortcuts="W" title="平移 (W)">平移<kbd aria-hidden="true">W</kbd></button>
+          <button data-i18n="title text" type="button" data-tool="rotate" aria-pressed="false" aria-keyshortcuts="E" title="旋转 (E)">旋转<kbd aria-hidden="true">E</kbd></button>
+          <button data-i18n="title text" type="button" data-tool="scale" aria-pressed="false" aria-keyshortcuts="R" title="缩放 (R)">缩放<kbd aria-hidden="true">R</kbd></button>
+          <button data-i18n="title text" type="button" data-tool="shear" aria-pressed="false" aria-keyshortcuts="T" title="剪切 (T)">剪切<kbd aria-hidden="true">T</kbd></button>
+          <button data-i18n="title text" type="button" data-tool="bone" aria-pressed="false" aria-keyshortcuts="B" title="创建骨骼 (B)">建骨<kbd aria-hidden="true">B</kbd></button>
+          <button data-i18n="title text" type="button" data-tool="deform" aria-pressed="false" aria-keyshortcuts="M" title="变形或编辑网格点 (M)">变形<kbd aria-hidden="true">M</kbd></button>
+          <button data-i18n="title text" type="button" data-tool="weight" aria-pressed="false" aria-keyshortcuts="G" title="权重刷 (G)">权重<kbd aria-hidden="true">G</kbd></button>
+          <button data-i18n="title text" type="button" data-tool="paint" aria-pressed="false" aria-keyshortcuts="P" title="画笔 (P)">画笔<kbd aria-hidden="true">P</kbd></button>
+        </div>
+        <div data-i18n="aria-label" class="tool-group view-tools" role="group" aria-label="画布显示">
+          <button data-i18n="aria-label title text" type="button" id="btn-show-bones" class="toggle on" aria-label="骨骼显示模式" aria-pressed="true" title="切换骨骼显示范围">骨骼</button>
+          <button data-i18n="aria-label title text" type="button" id="btn-show-mesh" class="toggle" aria-label="显示网格" aria-pressed="false" title="显示网格">网格</button>
+          <button data-i18n="aria-label title text" type="button" id="btn-show-images" class="toggle on" aria-label="显示图片" aria-pressed="true" title="显示图片">图片</button>
+        </div>
+      </div>
+
+      <section data-i18n="aria-label" id="viewport" aria-label="动画画布" tabindex="0">
+        <canvas id="gl" aria-hidden="true"></canvas>
+        <canvas id="overlay" aria-hidden="true"></canvas>
+        <div id="viewport-hud" aria-hidden="true">
+          <span id="hud-cursor">0, 0</span>
+          <span id="hud-stats"></span>
+        </div>
+        <div data-i18n="aria-label" class="zoom" role="group" aria-label="画布缩放">
+          <button data-i18n="aria-label title" type="button" id="btn-zoom-out" class="icon" aria-label="缩小画布" title="缩小">−</button>
+          <span id="zoom-val" class="readout">100%</span>
+          <button data-i18n="aria-label title" type="button" id="btn-zoom-in" class="icon" aria-label="放大画布" title="放大">+</button>
+          <button data-i18n="aria-label title text" type="button" id="btn-fit" aria-label="适配画布视图" aria-keyshortcuts="F" title="适配视图 (F)">适配</button>
+        </div>
+        <div data-i18n="text" id="viewport-drop" class="drop-hint" aria-hidden="true">松开以导入资源</div>
+        <div data-i18n="aria-label" id="brush-bar" class="brush-bar" role="group" aria-label="快速画笔" style="display:none">
+          <label data-i18n="text">大小 <input id="brush-size" type="range" min="2" max="180" value="26" /><span id="brush-size-val" class="mono" aria-hidden="true">26</span></label>
+          <label data-i18n="text">不透明度 <input id="brush-opacity" type="range" min="0.05" max="1" step="0.05" value="1" /><span id="brush-opacity-val" class="mono" aria-hidden="true">100%</span></label>
+          <label data-i18n="text">颜色 <input id="brush-color" type="color" value="#ff6b6b" /></label>
+          <button data-i18n="title text" type="button" id="brush-open-slice" class="brush-open" title="打开完整切片编辑器">切片编辑</button>
+        </div>
+      </section>
+
+      <section id="timeline" aria-labelledby="timeline-title" tabindex="-1">
+        <header id="tl-head">
+          <div class="tl-clip">
+            <h2 data-i18n="text" class="ph-title" id="timeline-title">时间轴</h2>
+            <div data-i18n="aria-label" class="tl-anim" role="group" aria-label="动画选择">
+              <button data-i18n="aria-label title" type="button" id="tl-prev-anim" class="icon" aria-label="上一个动画" title="上一个动画">‹</button>
+              <select data-i18n="aria-label title" id="anim-select" aria-label="当前动画" title="当前动画"></select>
+              <button data-i18n="aria-label title" type="button" id="tl-next-anim" class="icon" aria-label="下一个动画" title="下一个动画">›</button>
+            </div>
+            <div class="tl-info readout" id="tl-anim-info"></div>
+          </div>
+          <div data-i18n="aria-label" class="tl-controls" role="group" aria-label="时间轴编辑">
+            <button data-i18n="title text" type="button" id="btn-mode-dope" class="toggle on" aria-pressed="true" title="摄影表">摄影表</button>
+            <button data-i18n="title text" type="button" id="btn-mode-graph" class="toggle" aria-pressed="false" title="曲线图">曲线图</button>
+            <span class="tb-sep" aria-hidden="true"></span>
+            <button data-i18n="aria-label title text" type="button" id="btn-key" aria-label="打关键帧" aria-keyshortcuts="K" title="在当前时间为选中项打关键帧 (K)">◆ 打帧</button>
+            <button data-i18n="aria-label title text" type="button" id="btn-del-key" aria-label="删除选中关键帧" aria-keyshortcuts="Delete" title="删除选中关键帧 (Delete)">删帧</button>
+            <button data-i18n="title text" type="button" id="btn-autokey" class="toggle on" aria-pressed="true" aria-keyshortcuts="A" title="自动关键帧 (A)">自动帧</button>
+            <button data-i18n="aria-label title text" type="button" id="btn-tl-fit" class="icon" aria-label="适配时间轴" title="时间轴适配">适配</button>
+          </div>
+        </header>
+        <div data-i18n="aria-label" class="tl-transport" role="group" aria-label="播放控制">
+          <div class="playback">
+            <button data-i18n="aria-label title" type="button" id="btn-first" class="icon" aria-label="回到开头" aria-keyshortcuts="Home" title="回到开头 (Home)">|‹</button>
+            <button data-i18n="aria-label title" type="button" id="btn-prev" class="icon" aria-label="上一帧" title="上一帧 (,)">‹</button>
+            <button data-i18n="aria-label title" type="button" id="btn-play" class="play icon" aria-label="播放" aria-pressed="false" aria-keyshortcuts="Space" title="播放或暂停 (空格)">▶</button>
+            <button data-i18n="aria-label title" type="button" id="btn-next" class="icon" aria-label="下一帧" title="下一帧 (.)">›</button>
+            <button data-i18n="aria-label title" type="button" id="btn-last" class="icon" aria-label="跳到结尾" aria-keyshortcuts="End" title="跳到结尾 (End)">›|</button>
+          </div>
+          <label class="playback-rate">
+            <span data-i18n="text">速度</span>
+            <select data-i18n="aria-label title" id="playback-rate" aria-label="播放速度倍率" title="播放速度倍率">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="0.75">0.75×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2×</option>
+              <option value="3">3×</option>
+              <option value="4">4×</option>
+            </select>
+          </label>
+          <input data-i18n="aria-label" id="timeline-scrubber" type="range" min="0" max="1" step="any" value="0" aria-label="播放头位置" />
+          <div class="timeline-position">
+            <span id="time-readout" class="readout">0.00 / 0.00</span>
+            <select id="timeline-unit" data-i18n="aria-label title" aria-label="时间轴显示单位" title="时间轴显示单位">
+              <option data-i18n="text" value="time" selected>时间</option>
+              <option data-i18n="text" value="frames">帧</option>
+            </select>
+          </div>
+          <label data-i18n="text" class="chk"><input type="checkbox" id="chk-loop" checked /> 循环</label>
+        </div>
+        <div id="tl-body"><canvas id="tlcanvas" aria-hidden="true"></canvas></div>
+      </section>
+    </main>
+
+    <aside data-i18n="aria-label" id="left" class="panel-col" aria-label="工程结构与资源">
+      <section class="panel" id="hierarchy-panel" aria-labelledby="hierarchy-title">
+        <header class="panel-head">
+          <h2 data-i18n="text" class="ph-title" id="hierarchy-title">层级</h2>
+          <div class="spacer"></div>
+          <select data-i18n="aria-label title" id="skin-select" aria-label="当前皮肤" title="切换皮肤"></select>
+          <button data-i18n="aria-label title" type="button" class="icon" id="hier-add" aria-label="新建层级项" title="新建">＋</button>
+        </header>
+        <div data-i18n="aria-label" class="tabs" id="hier-tabs" role="tablist" aria-label="层级类型">
+          <button data-i18n="text" type="button" id="hier-tab-bones" data-tab="bones" class="active" role="tab" aria-selected="true" aria-controls="hierarchy-body">骨骼</button>
+          <button data-i18n="text" type="button" id="hier-tab-slots" data-tab="slots" role="tab" aria-selected="false" aria-controls="hierarchy-body" tabindex="-1">插槽</button>
+          <button data-i18n="text" type="button" id="hier-tab-constraints" data-tab="constraints" role="tab" aria-selected="false" aria-controls="hierarchy-body" tabindex="-1">约束</button>
+        </div>
+        <div class="panel-body" id="hierarchy-body" role="tabpanel" aria-labelledby="hier-tab-bones"></div>
+      </section>
+      <section class="panel grow" id="assets-panel" aria-labelledby="assets-title">
+        <header class="panel-head">
+          <h2 data-i18n="text" class="ph-title" id="assets-title">资源</h2>
+          <div class="spacer"></div>
+          <button data-i18n="title text" type="button" class="ghost" id="assets-edit" title="编辑选中的切片">切片编辑</button>
+          <button data-i18n="title text" type="button" id="assets-import" title="导入图片或图集">导入</button>
+        </header>
+        <div class="panel-body" id="assets-body"></div>
+      </section>
+    </aside>
+
+    <aside data-i18n="aria-label" id="right" class="panel-col" aria-label="属性与动画">
+      <section class="panel" id="inspector-panel" aria-labelledby="inspector-title" tabindex="-1">
+        <header class="panel-head">
+          <h2 data-i18n="text" class="ph-title" id="inspector-title">属性</h2>
+          <div class="spacer"></div><span class="ph-note" id="inspector-note"></span>
+        </header>
+        <div class="panel-body" id="inspector-body"></div>
+      </section>
+      <section class="panel" id="mix-panel" aria-labelledby="mix-title" style="display:none">
+        <header class="panel-head">
+          <h2 data-i18n="text" class="ph-title" id="mix-title">混合预览</h2>
+          <div class="spacer"></div>
+          <label data-i18n="text" class="chk"><input type="checkbox" id="mix-enable" /> 启用</label>
+          <button data-i18n="aria-label title" type="button" class="icon" id="mix-add" aria-label="叠加一层动画" title="叠加一层动画">＋</button>
+        </header>
+        <div class="panel-body" id="mix-body"></div>
+      </section>
+      <section class="panel grow" id="anim-panel" aria-labelledby="animations-title">
+        <header class="panel-head">
+          <h2 data-i18n="text" class="ph-title" id="animations-title">动画</h2>
+          <div class="spacer"></div>
+          <button data-i18n="aria-label title" type="button" class="icon" id="anim-add" aria-label="新建动画" title="新建动画">＋</button>
+        </header>
+        <div class="panel-body" id="anim-body"></div>
+      </section>
+    </aside>
+  </div>
+
+  <footer data-i18n="aria-label" id="status" aria-label="工程状态">
+    <span data-i18n="text" id="status-left">就绪</span>
+    <span id="status-mid" class="muted"></span>
+    <span id="status-right" class="muted"></span>
+  </footer>
+</div>
+<div id="ctxmenu" class="ctxmenu" role="menu"></div>
+<div id="modal-root"></div>
+<div id="toast-root" aria-live="polite" aria-atomic="false"></div>
+
+<script type="module">
+  const headless = new URLSearchParams(location.search).get('headless') === '1'
+  if (headless) import('./src/headless/boot.js')
+  else {
+    const [{ initializeLocale }, { desktopPreferences }] = await Promise.all([
+      import('./src/i18n/index.js'), import('./src/ui/desktop-preferences.js'),
+    ])
+    await initializeLocale(desktopPreferences)
+    await import('./src/main.js')
+  }
+</script>
+</body>
+</html>
