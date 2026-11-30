@@ -53,7 +53,7 @@ try {
   const token = JSON.parse(fs.readFileSync(info.tokenFile, 'utf8')).token
   const uiRes = await fetch('http://127.0.0.1:' + info.port + '/agent', { headers: { 'x-anim-token': token } })
   const uiHtml = await uiRes.text()
-  check('Agent UI 可访问', uiRes.status === 200 && uiHtml.includes('萤火') && !uiHtml.includes('__TOKEN__'), 'status=' + uiRes.status + ' len=' + uiHtml.length)
+  check('Agent UI 可访问', uiRes.status === 200 && uiHtml.includes('Schattentanz') && uiHtml.includes('Shadow Dance') && !uiHtml.includes('__TOKEN__'), 'status=' + uiRes.status + ' len=' + uiHtml.length)
   const replay = run(['agent', 'replay', runId])
   check('replay 返回事件', replay.lines[0] && Array.isArray(replay.lines[0].result) && replay.lines[0].result.length > 0, JSON.stringify(replay.lines[0]).slice(0, 220))
 } finally {

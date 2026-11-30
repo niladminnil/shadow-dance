@@ -113,7 +113,8 @@ input[type="checkbox"] { margin: 0; vertical-align: -1px; }
 }
 .brand { display: flex; align-items: center; gap: 8px; padding-right: 14px; border-right: 1px solid var(--line); white-space: nowrap; }
 .brand-logo { width: 29px; height: 29px; border-radius: 7px; }
-.brand-mark { font-size: 18px; font-weight: 750; letter-spacing: .08em; }
+.brand-mark { font-size: 18px; font-weight: 750; letter-spacing: .025em; }
+:root:is(:lang(zh), :lang(ja)) .brand-mark { letter-spacing: .08em; }
 .brand-ver { color: var(--txt-mute); font: 11px var(--mono); }
 .menu, .app-actions { display: flex; align-items: center; gap: 4px; }
 .menu { flex-wrap: wrap; min-width: 0; }

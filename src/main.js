@@ -18,7 +18,7 @@ import { desktopPreferences } from './ui/desktop-preferences.js'
 import { createDstImportController } from './ui/dst-import.js'
 import { createExportDestination } from './ui/export-destination.js'
 import { sniffBytes, isImageName } from './core/sniff.js'
-import { createTranslator, languages, locale, onLocaleChange, selectLocale, translateStatic } from './i18n/index.js'
+import { createTranslator, formatDecimal, formatShortcut, languages, locale, onLocaleChange, selectLocale, translateStatic } from './i18n/index.js'
 import { workspaceMessages } from './i18n/workspace.js'
 import { localizeFormat, localizedFormatError } from './i18n/formats.js'
 
@@ -371,8 +371,8 @@ function updateTimeReadout() {
   const fps = timeline.frameRate
   const lastFrame = timeline.lastFrame(duration)
   const frame = state.time === duration ? lastFrame : timeline.frameAt(state.time)
-  const current = inFrames ? frame : state.time.toFixed(2)
-  const end = inFrames ? lastFrame : duration.toFixed(2)
+  const current = inFrames ? frame : formatDecimal(state.time)
+  const end = inFrames ? lastFrame : formatDecimal(duration)
   $('time-readout').textContent = t(inFrames ? '{current} / {end} 帧' : '{current} / {end} 秒', { current, end })
   const pauseControls = duration <= 0
   for (const id of ['btn-first', 'btn-prev', 'btn-play', 'btn-next', 'btn-last']) {
@@ -567,7 +567,7 @@ function showMenu(items, x, y, trigger = document.activeElement, last = false) {
     if (it.shortcut) {
       const shortcut = document.createElement('span')
       shortcut.className = 'sc'
-      shortcut.textContent = it.shortcut
+      shortcut.textContent = formatShortcut(it.shortcut)
       shortcut.setAttribute('aria-hidden', 'true')
       button.appendChild(shortcut)
     }
@@ -1092,8 +1092,8 @@ function showHelp() {
         <span class="k"><kbd>A</kbd></span><span class="v">${escapeHtml(t("自动关键帧开关"))}</span>
         <span class="k"><kbd>←</kbd> <kbd>→</kbd></span><span class="v">${escapeHtml(t("前后一帧（Shift 十帧）"))}</span>
         <span class="k"><kbd>,</kbd> <kbd>.</kbd></span><span class="v">${escapeHtml(t("前后一帧"))}</span>
-        <span class="k"><kbd>Home</kbd> <kbd>End</kbd></span><span class="v">${escapeHtml(t("跳到开头 / 结尾"))}</span>
-        <span class="k"><kbd>Del</kbd></span><span class="v">${escapeHtml(t("删除选中关键帧；没有关键帧时删除选中骨骼/插槽"))}</span>
+        <span class="k"><kbd>${escapeHtml(formatShortcut('Home'))}</kbd> <kbd>${escapeHtml(formatShortcut('End'))}</kbd></span><span class="v">${escapeHtml(t("跳到开头 / 结尾"))}</span>
+        <span class="k"><kbd>${escapeHtml(formatShortcut('Del'))}</kbd></span><span class="v">${escapeHtml(t("删除选中关键帧；没有关键帧时删除选中骨骼/插槽"))}</span>
       </div>
       <h4>${escapeHtml(t("视图"))}</h4>
       <div class="kbd-table">
@@ -1104,11 +1104,11 @@ function showHelp() {
       </div>
       <h4>${escapeHtml(t("文件"))}</h4>
       <div class="kbd-table">
-        <span class="k"><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></span><span class="v">${escapeHtml(t("撤销 / 重做"))}</span>
-        <span class="k"><kbd>Ctrl</kbd>+<kbd>S</kbd></span><span class="v">${escapeHtml(t("保存工程"))}</span>
-        <span class="k"><kbd>Ctrl</kbd>+<kbd>O</kbd></span><span class="v">${escapeHtml(t("打开工程"))}</span>
-        <span class="k"><kbd>Ctrl</kbd>+<kbd>N</kbd></span><span class="v">${escapeHtml(t("新建工程"))}</span>
-        <span class="k"><kbd>Ctrl</kbd>+<kbd>E</kbd></span><span class="v">${escapeHtml(t("导出 Spine 3.8 文件"))}</span>
+        <span class="k"><kbd>${escapeHtml(formatShortcut('Ctrl'))}</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></span><span class="v">${escapeHtml(t("撤销 / 重做"))}</span>
+        <span class="k"><kbd>${escapeHtml(formatShortcut('Ctrl'))}</kbd>+<kbd>S</kbd></span><span class="v">${escapeHtml(t("保存工程"))}</span>
+        <span class="k"><kbd>${escapeHtml(formatShortcut('Ctrl'))}</kbd>+<kbd>O</kbd></span><span class="v">${escapeHtml(t("打开工程"))}</span>
+        <span class="k"><kbd>${escapeHtml(formatShortcut('Ctrl'))}</kbd>+<kbd>N</kbd></span><span class="v">${escapeHtml(t("新建工程"))}</span>
+        <span class="k"><kbd>${escapeHtml(formatShortcut('Ctrl'))}</kbd>+<kbd>E</kbd></span><span class="v">${escapeHtml(t("导出 Spine 3.8 文件"))}</span>
       </div>
       <h4>${escapeHtml(t("时间轴"))}</h4>
       <p>${escapeHtml(t("滚轮缩放时间轴，Shift + 滚轮横向滚动；拖动关键帧移动时间（Alt 关闭吸附），双击行空白处插入关键帧，右键可改曲线（线性 / 阶梯 / 缓动）。"))}</p>

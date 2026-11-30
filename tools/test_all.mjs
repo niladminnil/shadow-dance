@@ -22,7 +22,7 @@ function run(label, cmd, args, opts = {}) {
 
 const node = process.execPath
 fs.mkdirSync(path.join(ROOT, '.audit'), { recursive: true })
-run('四语本地化词条和设置', node, ['tools/localization_test.mjs'])
+run('五语本地化词条和设置', node, ['tools/localization_test.mjs'])
 run('导出位置、取消和覆盖确认', node, ['tools/export_destination_test.mjs'])
 run('动画预览倍率、循环与暂停', node, ['tools/playback_test.mjs'])
 run('时间轴秒与帧的标尺换算', node, ['tools/timeline_unit_test.mjs'])

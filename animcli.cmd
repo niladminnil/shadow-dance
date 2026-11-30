@@ -1,5 +1,5 @@
 @echo off
-rem 萤火 animcli 启动器（阶段 1）
+rem Shadow Dance CLI launcher
 setlocal
 set "NODE=%ANIMCLI_NODE%"
 if "%NODE%"=="" (

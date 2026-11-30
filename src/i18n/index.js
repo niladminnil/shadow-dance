@@ -4,9 +4,17 @@ export const languages = Object.freeze({
   en: 'English',
   ja: '日本語',
   ru: 'Русский',
+  de: 'Deutsch',
 })
 
-const columns = { en: 0, ja: 1, ru: 2 }
+const columns = { en: 0, ja: 1, ru: 2, de: 3 }
+const productNames = {
+  'zh-CN': '影舞',
+  en: 'Shadow Dance',
+  ja: '影の舞',
+  ru: 'Танец теней',
+  de: 'Schattentanz',
+}
 const preferenceKey = 'yingwu.ui.language'
 const listeners = new Set()
 
@@ -24,6 +32,35 @@ function storedLocale() {
 const query = new URLSearchParams(globalThis.location?.search)
 const override = query.get('headless') === '1' ? null : normalizeLocale(query.get('locale'))
 export let locale = query.get('headless') === '1' ? defaultLocale : override || storedLocale() || defaultLocale
+
+export function productName(language = locale) {
+  return productNames[normalizeLocale(language) || defaultLocale]
+}
+
+const decimalFormatters = new Map()
+
+export function formatDecimal(value, digits = 2) {
+  const key = locale + ':' + digits
+  let formatter = decimalFormatters.get(key)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false,
+    })
+    decimalFormatters.set(key, formatter)
+  }
+  return formatter.format(value)
+}
+
+const germanKeys = {
+  Ctrl: 'Strg', Shift: 'Umschalt', Space: 'Leertaste', Del: 'Entf', Delete: 'Entf',
+  Home: 'Pos1', End: 'Ende', Enter: 'Eingabe',
+}
+
+export function formatShortcut(shortcut) {
+  return locale === 'de'
+    ? shortcut.replace(/\b(Ctrl|Shift|Space|Del|Delete|Home|End|Enter)\b/g, (key) => germanKeys[key])
+    : shortcut
+}
 
 export function createTranslator(messages) {
   return (key, parameters) => {

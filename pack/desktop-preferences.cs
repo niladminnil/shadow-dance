@@ -115,7 +115,7 @@ sealed class DesktopPreferences
 
     static bool IsLanguage(string language)
     {
-        return language == "zh-CN" || language == "en" || language == "ja" || language == "ru";
+        return language == "zh-CN" || language == "en" || language == "ja" || language == "ru" || language == "de";
     }
 
     void Write(Dictionary<string, object> patch)

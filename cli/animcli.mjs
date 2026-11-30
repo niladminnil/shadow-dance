@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// 萤火 — animcli（阶段 1）：通过本地 /v1 API 驱动无头实例
+// Shadow Dance CLI drives the local headless /v1 API.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findInstance, startInstance, stopInstance } from './instance.mjs'
-import { cliHelp } from '../src/i18n/cli.js'
+import { cliHelp, cliLanguageOptions } from '../src/i18n/cli.js'
 
 const EXIT = { OK: 0, USAGE: 2, VALIDATION: 3, CONFLICT: 4, DENIED: 5 }
 
@@ -49,7 +49,7 @@ async function main() {
   const { _, flags } = parseArgs(argv)
   if (flags.help === true) {
     const help = cliHelp(flags.lang)
-    if (!help) fail('USAGE', '--lang must be zh-CN, en, ja, or ru')
+    if (!help) fail('USAGE', '--lang must be one of: ' + cliLanguageOptions.replaceAll('|', ', '))
     process.stdout.write(help)
     return
   }

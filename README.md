@@ -1,8 +1,8 @@
-# 影舞 Yingwu
+# Shadow Dance / 影舞
 
 影舞是一款免费开源的 2D 骨骼动画编辑器，也是面向 Spine 工作流的进阶替代工具。你可以导入现有工程、在切片上直接改画，再用 CLI、无头 API 或 MCP 把重复工作交给脚本。
 
-[下载 Windows x64 便携版](https://github.com/niladminnil/yingwu/releases/download/v0.3.14/Yingwu-v0.3.14-Windows-x64.zip) · [查看 v0.3.14 发布说明](https://github.com/niladminnil/yingwu/releases/tag/v0.3.14)
+[下载 Windows x64 便携版](https://github.com/niladminnil/shadow-dance/releases/download/v0.3.15/Shadow-Dance-v0.3.15-Windows-x64.zip) · [查看 v0.3.15 发布说明](https://github.com/niladminnil/shadow-dance/releases/tag/v0.3.15)
 
 ![影舞编辑器正在预览纸盒信使动画，界面显示骨骼、插槽和时间轴](docs/ui.png)
 
@@ -29,11 +29,23 @@
 
 ## Windows 便携版
 
-1. 下载 `Yingwu-v0.3.14-Windows-x64.zip`，解压整个文件夹。
-2. 双击 `影舞.exe`。保留同目录的三个 WebView2 DLL。便携版适用于 Windows 10 / 11 x64，桌面窗口需要 Microsoft Edge WebView2 Runtime。
-3. 把素材拖入窗口，或从「文件」菜单打开模板。顶栏可切换简体中文、英语、日语和俄语。
+1. 下载 `Shadow-Dance-v0.3.15-Windows-x64.zip`，解压整个文件夹。
+2. 双击 `Shadow Dance.exe`。保留同目录的三个 WebView2 DLL。便携版适用于 Windows 10 / 11 x64，桌面窗口需要 Microsoft Edge WebView2 Runtime。
+3. 把素材拖入窗口，或从「文件」菜单打开模板。在顶栏点 🌐 切换语言，桌面版会记住所选语言。
 
 `animcli.exe` 随包提供。无头渲染使用本机的 Microsoft Edge。
+
+## 界面语言 / Languages
+
+| 语言 | 本地名称 |
+| --- | --- |
+| 简体中文 | 影舞 |
+| English | Shadow Dance |
+| 日本語 | 影の舞 |
+| Русский | Танец теней |
+| Deutsch | Schattentanz |
+
+对应语言也可用于命令行帮助，例如 `animcli.exe --help --lang de`。
 
 ## MCP 与无头 API
 

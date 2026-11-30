@@ -1,7 +1,7 @@
 // 骨匠 OSSA — 时间轴：摄影表（dopesheet）+ 曲线图
 import { applyCurve, clamp, curveOf } from '../core/math.js'
 import { ensureTrack, sampleMulti } from '../core/skeleton.js'
-import { createTranslator } from '../i18n/index.js'
+import { createTranslator, formatDecimal } from '../i18n/index.js'
 import { editorMessages } from '../i18n/editor.js'
 
 const t = createTranslator(editorMessages)
@@ -685,7 +685,7 @@ function trackToField(track) {
   return { rotate: 'rotation', translate: 'x', scale: 'scaleX', shear: 'shearX' }[track] || 'rotation'
 }
 
-function fmt(t) { return (Math.round(t * 1000) / 1000).toFixed(2) }
+function fmt(t) { return formatDecimal(Math.round(t * 1000) / 1000) }
 function round4(v) { return Math.round(v * 10000) / 10000 }
 function clipText(ctx, text, maxW) {
   if (ctx.measureText(text).width <= maxW) return text

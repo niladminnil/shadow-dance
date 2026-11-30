@@ -1,7 +1,7 @@
 param(
     [string]$NodeExe = $env:OSSA_NODE,
     [string]$NodeLicense = $env:OSSA_NODE_LICENSE,
-    [string]$Version = '0.3.14.0',
+    [string]$Version = '0.3.15.0',
     [string]$OutDir = 'dist'
 )
 $ErrorActionPreference = 'Stop'

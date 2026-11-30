@@ -1,7 +1,7 @@
 // 骨匠 OSSA — 面板：层级 / 属性 / 资源 / 动画 / 菜单 / 对话框
 import { parseColor, formatColor, colorCss, colorToHexInput, fmtNum, escapeHtml, clamp } from '../core/math.js'
 import { docStats, animationDuration } from '../core/spine.js'
-import { createTranslator } from '../i18n/index.js'
+import { createTranslator, formatDecimal, formatShortcut } from '../i18n/index.js'
 import { editorMessages } from '../i18n/editor.js'
 
 const t = createTranslator(editorMessages)
@@ -416,7 +416,7 @@ export class Panels {
       html += `<div class="insp-rows one"><span class="insp-label">${h("蒙版点")}</span><span>${(att.vertices || []).length / 2}</span></div>`
       html += rowText(t("裁剪结束于"), `<select data-prop="attclip" data-scope="att">${[`<option value="">${h("（到帧尾）")}</option>`, ...s.doc.slots.map((x) => `<option value="${escapeHtml(x.name)}" ${att.end === x.name ? 'selected' : ''}>${escapeHtml(x.name)}</option>`)].join('')}</select>`)
       html += rowText('', `<button data-act="mask-add">${h("加一个点")}</button><button data-act="mask-del">${h("删除末点")}</button><button data-act="del-att" style="color:var(--danger)">${h("删除附件")}</button>`)
-      html += `<div class="insp-empty" style="padding:6px 8px">${h("选中该插槽后，视口里可直接拖蒙版点（")}<kbd>Ctrl</kbd>${h("+点击删除）。虚线多边形 = 裁剪范围。")}</div>`
+      html += `<div class="insp-empty" style="padding:6px 8px">${h("选中该插槽后，视口里可直接拖蒙版点（")}<kbd>${escapeHtml(formatShortcut('Ctrl'))}</kbd>${h("+点击删除）。虚线多边形 = 裁剪范围。")}</div>`
     } else {
       html += `<div class="insp-rows one"><span class="insp-label">${h("顶点")}</span><span>${(att.vertices || []).length / 2}</span></div>`
       html += rowText('', `<button data-act="del-att" style="color:var(--danger)">${h("删除附件")}</button>`)
@@ -740,7 +740,7 @@ export class Panels {
     for (const n of names) {
       const d = animationDuration(s.doc.animations[n])
       html += `<div class="anim-item ${n === s.animName ? 'sel' : ''}" data-anim="${escapeHtml(n)}" role="listitem">
-        <button type="button" class="row-select" aria-pressed="${n === s.animName}"><span class="nm">${escapeHtml(n)}</span><span class="dur">${d.toFixed(2)} s</span></button>
+        <button type="button" class="row-select" aria-pressed="${n === s.animName}"><span class="nm">${escapeHtml(n)}</span><span class="dur">${formatDecimal(d)} s</span></button>
         <span class="tools"><button data-act="dup" aria-label="${h("复制")}" title="${h("复制")}">⧉</button><button data-act="del" aria-label="${h("删除")}" title="${h("删除")}">×</button></span>
       </div>`
     }
@@ -845,7 +845,7 @@ function numericField(scope, prop, value, step) {
 function num(prop, value, step) { return numericField(prop === 'coloralpha' ? 'slot' : 'bone', prop, value, step) }
 function numAtt(prop, value, step) { return numericField('att', prop, value, step) }
 function numDoc(prop, value, step) { return numericField('doc', prop, value, step) }
-function fmtTime(t) { return (Math.round(t * 1000) / 1000).toFixed(2) }
+function fmtTime(t) { return formatDecimal(Math.round(t * 1000) / 1000) }
 function uniqueBones(att) {
   const set = new Set()
   const bones = att.bones || []

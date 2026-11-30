@@ -20,15 +20,21 @@ static class Program
 
     static string language = "zh-CN";
 
-    static string LocalText(string chinese, string english, string japanese, string russian)
+    static string LocalText(string chinese, string english, string japanese, string russian, string german)
     {
         switch (language)
         {
             case "en": return english;
             case "ja": return japanese;
             case "ru": return russian;
+            case "de": return german;
             default: return chinese;
         }
+    }
+
+    static string AppName()
+    {
+        return LocalText("影舞", "Shadow Dance", "影の舞", "Танец теней", "Schattentanz");
     }
 
     static string SavedLanguage()
@@ -44,9 +50,10 @@ static class Program
 
     static string WindowTitle()
     {
-        var version = typeof(Program).Assembly.GetName().Version.ToString(2);
-        return "影舞 v" + version + " · " + LocalText(
-            "2D 骨骼动画编辑器", "2D Skeletal Animation Editor", "2D ボーンアニメーションエディター", "Редактор 2D-скелетной анимации");
+        var version = typeof(Program).Assembly.GetName().Version.ToString(3);
+        return AppName() + " v" + version + " · " + LocalText(
+            "2D 骨骼动画编辑器", "2D Skeletal Animation Editor", "2D ボーンアニメーションエディター",
+            "Редактор 2D-скелетной анимации", "2D-Skelettanimationseditor");
     }
 
     static string StartupDetail(Exception failure)
@@ -57,26 +64,31 @@ static class Program
         {
             case "Invalid package identity":
                 return LocalText("安装包校验标识无效。", "The package verification ID is invalid.",
-                    "パッケージの検証 ID が無効です。", "Недопустимый идентификатор проверки пакета.");
+                    "パッケージの検証 ID が無効です。", "Недопустимый идентификатор проверки пакета.", "Die Prüfkennung des Pakets ist ungültig.");
             case "Local application data directory is unavailable":
                 return LocalText("本地应用数据目录不可用。", detail,
-                    "ローカル アプリ データ フォルダーを使用できません。", "Локальная папка данных приложения недоступна.");
+                    "ローカル アプリ データ フォルダーを使用できません。", "Локальная папка данных приложения недоступна.",
+                    "Der Ordner für lokale Anwendungsdaten ist nicht verfügbar.");
             case "OSSA_RUNTIME_DIR must be absolute":
                 return LocalText("OSSA_RUNTIME_DIR 必须为绝对路径。", "OSSA_RUNTIME_DIR must be an absolute path.",
-                    "OSSA_RUNTIME_DIR には絶対パスを指定してください。", "В OSSA_RUNTIME_DIR нужно указать абсолютный путь.");
+                    "OSSA_RUNTIME_DIR には絶対パスを指定してください。", "В OSSA_RUNTIME_DIR нужно указать абсолютный путь.",
+                    "OSSA_RUNTIME_DIR muss ein absoluter Pfad sein.");
             case "Package runtime is incomplete":
                 return LocalText("安装包的运行环境不完整。", detail,
-                    "パッケージの実行環境が不完全です。", "Среда выполнения в пакете неполная.");
+                    "パッケージの実行環境が不完全です。", "Среда выполнения в пакете неполная.", "Die Laufzeitumgebung des Pakets ist unvollständig.");
         }
         const string missing = "Missing package resource: ";
         if (detail.StartsWith(missing, StringComparison.Ordinal))
-            return LocalText("缺少安装包资源：", missing, "パッケージにリソースがありません：", "В пакете нет ресурса: ") + detail.Substring(missing.Length);
+            return LocalText("缺少安装包资源：", missing, "パッケージにリソースがありません：", "В пакете нет ресурса: ",
+                "Paketressource fehlt: ") + detail.Substring(missing.Length);
         const string invalidEntry = "Invalid package archive entry: ";
         if (detail.StartsWith(invalidEntry, StringComparison.Ordinal))
-            return LocalText("安装包中有无效的存档条目：", invalidEntry, "パッケージ内のアーカイブ項目が無効です：", "Недопустимая запись в архиве пакета: ") + detail.Substring(invalidEntry.Length);
+            return LocalText("安装包中有无效的存档条目：", invalidEntry, "パッケージ内のアーカイブ項目が無効です：", "Недопустимая запись в архиве пакета: ",
+                "Ungültiger Eintrag im Paketarchiv: ") + detail.Substring(invalidEntry.Length);
         const string outside = "Package entry is outside the runtime: ";
         if (detail.StartsWith(outside, StringComparison.Ordinal))
-            return LocalText("安装包条目位于运行目录之外：", outside, "パッケージ内の項目が実行環境の外を指しています：", "Запись в пакете указывает за пределы среды выполнения: ") + detail.Substring(outside.Length);
+            return LocalText("安装包条目位于运行目录之外：", outside, "パッケージ内の項目が実行環境の外を指しています：", "Запись в пакете указывает за пределы среды выполнения: ",
+                "Paketeintrag liegt außerhalb des Laufzeitordners: ") + detail.Substring(outside.Length);
         return detail;
     }
 
@@ -107,10 +119,11 @@ static class Program
         catch (Exception failure)
         {
             Log(failure.ToString());
-            var prefix = LocalText("启动失败：", "Could not start: ", "起動できませんでした：", "Не удалось запустить приложение: ");
-            var logLabel = LocalText("日志：", "Log: ", "ログ：", "Журнал: ");
+            var prefix = LocalText("启动失败：", "Could not start: ", "起動できませんでした：", "Не удалось запустить приложение: ",
+                "Start fehlgeschlagen: ");
+            var logLabel = LocalText("日志：", "Log: ", "ログ：", "Журнал: ", "Protokoll: ");
             MessageBox.Show(prefix + StartupDetail(failure) + (logPath == null ? "" : "\r\n\r\n" + logLabel + logPath),
-                "影舞", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                AppName(), MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
@@ -139,11 +152,13 @@ static class Program
         var ready = service.StandardOutput.ReadLineAsync();
         if (!ready.Wait(TimeSpan.FromSeconds(15)) || ready.Result == null)
             throw new IOException(LocalText("本地服务未启动，请检查日志。", "The local service did not start. Check the log.",
-                "ローカルサービスが起動しませんでした。ログを確認してください。", "Локальная служба не запустилась. Проверьте журнал."));
+                "ローカルサービスが起動しませんでした。ログを確認してください。", "Локальная служба не запустилась. Проверьте журнал.",
+                "Der lokale Dienst wurde nicht gestartet. Prüfen Sie das Protokoll."));
         var address = Regex.Match(ready.Result, @"http://127\.0\.0\.1:(\d+)/$");
         if (!address.Success || !Int32.TryParse(address.Groups[1].Value, out port) || port < 1 || port > 65535)
             throw new IOException(LocalText("本地服务没有返回有效端口。", "The local service did not return a valid port.",
-                "ローカルサービスから有効なポート番号が返されませんでした。", "Локальная служба не вернула допустимый номер порта."));
+                "ローカルサービスから有効なポート番号が返されませんでした。", "Локальная служба не вернула допустимый номер порта.",
+                "Der lokale Dienst hat keinen gültigen Port zurückgegeben."));
         Log("server port=" + port + " pid=" + service.Id);
     }
 
@@ -193,7 +208,8 @@ static class Program
                 string dirty = await check;
                 if (dirty == "true" && MessageBox.Show(window,
                     LocalText("当前工程或切片有未保存的修改。放弃修改并退出？", "The project or slice has unsaved changes. Discard them and exit?",
-                        "プロジェクトまたはスライスに未保存の変更があります。変更を破棄して終了しますか？", "В проекте или фрагменте есть несохранённые изменения. Отменить их и выйти?"), "影舞",
+                        "プロジェクトまたはスライスに未保存の変更があります。変更を破棄して終了しますか？", "В проекте или фрагменте есть несохранённые изменения. Отменить их и выйти?",
+                        "Das aktuelle Projekt oder der Ausschnitt enthält ungespeicherte Änderungen. Änderungen verwerfen und beenden?"), AppName(),
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK)
                     return;
                 closeApproved = true;
@@ -203,7 +219,8 @@ static class Program
             {
                 Log("close: " + failure.Message);
                 if (MessageBox.Show(window, LocalText("无法检查保存状态。仍要退出？", "Could not check for unsaved changes. Exit anyway?",
-                    "未保存の変更があるか確認できませんでした。それでも終了しますか？", "Не удалось проверить наличие несохранённых изменений. Всё равно выйти?"), "影舞",
+                    "未保存の変更があるか確認できませんでした。それでも終了しますか？", "Не удалось проверить наличие несохранённых изменений. Всё равно выйти?",
+                    "Der Speicherstatus konnte nicht geprüft werden. Trotzdem beenden?"), AppName(),
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.OK)
                 {
                     closeApproved = true;
@@ -260,11 +277,11 @@ static class Program
             if (browser.IsDisposed) return;
             Log(failure.ToString());
             var reason = LocalText("内嵌界面不可用：", "The embedded interface is unavailable: ",
-                "組み込み画面を利用できません：", "Встроенный интерфейс недоступен: ");
+                "組み込み画面を利用できません：", "Встроенный интерфейс недоступен: ", "Die eingebettete Oberfläche ist nicht verfügbar: ");
             var fallback = LocalText("将改用系统浏览器打开。", "Opening in the default browser.",
-                "既定のブラウザーで開きます。", "Приложение откроется в браузере по умолчанию.");
+                "既定のブラウザーで開きます。", "Приложение откроется в браузере по умолчанию.", "Die Anwendung wird im Standardbrowser geöffnet.");
             MessageBox.Show(window, reason + failure.Message + "\r\n\r\n" + fallback,
-                "影舞", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                AppName(), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             OpenBrowser(address + "?locale=" + language);
         }
     }

@@ -120,6 +120,9 @@ function Build-OssaPackage {
         $versionFile = Join-Path $staging 'assembly-version.cs'
         $versionSource = '[assembly: System.Reflection.AssemblyVersion("{0}")]' -f $Version
         $versionSource += [Environment]::NewLine + ('[assembly: System.Reflection.AssemblyFileVersion("{0}")]' -f $Version)
+        $assemblyTitle = if ($Product -eq 'Desktop') { 'Shadow Dance' } else { 'animcli' }
+        $versionSource += [Environment]::NewLine + ('[assembly: System.Reflection.AssemblyTitle("{0}")]' -f $assemblyTitle)
+        $versionSource += [Environment]::NewLine + '[assembly: System.Reflection.AssemblyProduct("Shadow Dance")]'
         [IO.File]::WriteAllText($versionFile, $versionSource)
 
         $target = '/target:exe'
@@ -129,7 +132,7 @@ function Build-OssaPackage {
         $desktopSources = @()
         if ($Product -eq 'Desktop') {
             $target = '/target:winexe'
-            $name = ([string][char]0x5F71) + ([string][char]0x821E) + '.exe'
+            $name = 'Shadow Dance.exe'
             $launcher = 'launcher.cs'
             if (-not $WebView2Sdk) {
                 $WebView2Sdk = Join-Path $PackRoot '_deps\wv2-1.0.2903.40'
