@@ -1,5 +1,7 @@
 # Shadow Dance / 影舞
 
+**简体中文** · [English](docs/readme/en.md) · [日本語](docs/readme/ja.md) · [Русский](docs/readme/ru.md) · [Deutsch](docs/readme/de.md)
+
 影舞是一款免费开源的 2D 骨骼动画编辑器，也是面向 Spine 工作流的进阶替代工具。你可以导入现有工程、在切片上直接改画，再用 CLI、无头 API 或 MCP 把重复工作交给脚本。
 
 [下载 Windows x64 便携版](https://github.com/niladminnil/shadow-dance/releases/download/v0.3.15/Shadow-Dance-v0.3.15-Windows-x64.zip) · [查看 v0.3.15 发布说明](https://github.com/niladminnil/shadow-dance/releases/tag/v0.3.15)
