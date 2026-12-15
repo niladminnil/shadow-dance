@@ -1,6 +1,8 @@
 // 拖入格式嗅探：先看文件头魔数，再退回扩展名。
 // 目的：改名的文件（.bin / 无扩展名 / zip 里解出来的裸文件）也能被正确路由，而不是静默丢弃。
 
+import { readSkel4Version } from './skel4.js'
+
 const IMAGE = { png: true, jpeg: true, webp: true, gif: true }
 
 function extOf(name) {
@@ -17,6 +19,8 @@ function ascii(bytes, start, len) {
 /** Spine 二进制头：varint 长度 + hash 串 + varint 长度 + 版本号（成功返回版本号） */
 export function spineBinaryVersion(bytes) {
   if (!bytes || bytes.length < 12) return null
+  const modern = readSkel4Version(bytes)
+  if (modern) return modern
   let i = 0
   const readInt = () => {
     let b = bytes[i++]

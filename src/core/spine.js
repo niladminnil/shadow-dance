@@ -2,9 +2,6 @@
 // 内部文档 = Spine JSON 的超集：加权网格的顶点被解码为 {bones:[...], vertices:[x,y,w,...]}
 import { deepClone } from './math.js'
 
-const round = (v, d = 5) => (v == null ? v : Math.round(v * 10 ** d) / 10 ** d)
-const isDefault = (v, def) => v == null || v === def
-
 export function createEmptyDoc(width = 400, height = 400) {
   return {
     skeleton: { spine: '4.2.0', width, height, fps: 30 },
@@ -34,6 +31,8 @@ export function normalizeDoc(raw, opts = {}) {
   doc.transform = doc.transform || []
   doc.path = doc.path || []
 
+  if (/^4\.3(?:\.|$)/.test(version) && !doc.__editor?.version) readSpine43(doc)
+
   // 旧版 skins 对象 / 单体 skin
   doc.skins = normalizeSkins(doc)
 
@@ -47,7 +46,7 @@ export function normalizeDoc(raw, opts = {}) {
     if (b.shearX == null) b.shearX = 0
     if (b.shearY == null) b.shearY = 0
     if (b.length == null) b.length = 0
-    if (b.transform) b.transform = String(b.transform).toLowerCase()
+    if (b.inherit || b.transform) b.transform = String(b.inherit || b.transform).toLowerCase()
   }
   // 注意：不重排骨骼！加权网格的顶点里用「骨骼在数组中的下标」引用骨骼，
   // 重排会让权重绑到错误的骨头上。顺序由文件决定，世界变换时用拓扑序单独计算。
@@ -65,21 +64,77 @@ export function normalizeDoc(raw, opts = {}) {
     for (const slotName of Object.keys(skin.attachments)) {
       const atts = skin.attachments[slotName]
       for (const name of Object.keys(atts)) {
-        atts[name] = normalizeAttachment(atts[name], name, doc)
+        atts[name] = normalizeAttachment(atts[name], name)
       }
     }
   }
 
-  // 动画：统一曲线
-  for (const [aname, anim] of Object.entries(doc.animations)) {
-    // Spine 的路径约束时间轴键名是 paths（约束数组是 path）
-    if (anim.path && !anim.paths) { anim.paths = anim.path; delete anim.path }
-    normalizeAnimation(anim)
-    anim.__name = aname
-    delete anim.__name
-  }
+  // The 4.x wire format stores value handles in timeline units. Native projects
+  // and binary imports may already contain the editor's normalized curves.
+  const modern = /^4\.[0123](?:\.|$)/.test(version) && !doc.__editor?.version
+  for (const anim of Object.values(doc.animations)) normalizeAnimation(anim, modern, version)
+  doc.__editor ||= { version: 1 }
   doc.skeleton.spine = doc.skeleton.spine || version
   return doc
+}
+
+// 4.3 的约束列表按执行顺序组织。编辑器仍分类型保存，保留原始全局顺序。
+function readSpine43(doc) {
+  const unsupported = detail => {
+    const error = new Error('Spine 4.3 JSON 暂不支持 ' + detail + '，请用 Spine 导出为兼容版本或先烘焙相关轨道')
+    error.code = 'UNSUPPORTED_SPINE_FEATURE'
+    throw error
+  }
+  const groups = { ik: [], path: [], physics: [], transform: [], slider: [] }
+  for (const [order, constraint] of (doc.constraints || []).entries()) {
+    const { type, ...item } = constraint
+    if (!Object.hasOwn(groups, type)) unsupported('约束 ' + type + ' / ' + item.name)
+    item.order = order
+    if (type === 'path') {
+      item.target = item.slot
+      delete item.slot
+    } else if (type === 'slider') {
+      if (!item.animation || !Object.hasOwn(doc.animations,item.animation)) unsupported('slider '+item.name+' 缺少引用动作 '+item.animation)
+    } else if (type === 'transform') {
+      if (!item.source || !item.properties) unsupported('transform '+item.name+' 缺少源骨骼或属性映射')
+      item.target = item.source
+      delete item.source
+      const mapped=new Set(Object.values(item.properties).flatMap(p=>Object.keys(p?.to || {})))
+      if (!mapped.has('x')) item.mixY ??= 0
+      if (!mapped.has('scaleX')) item.mixScaleY ??= 0
+    } else if (type === 'ik') {
+      const mode = (item.scaleY || 'none').toLowerCase()
+      if (!['none','uniform','volume'].includes(mode)) unsupported(item.name + ' 的 IK scaleY=' + mode)
+      item.uniform = mode === 'uniform'
+      if (mode === 'volume') item.scaleY = mode
+      else delete item.scaleY
+    } else {
+      if (item.scaleY) {
+        item.scaleY = item.scaleY.toLowerCase()
+        if (!['none','uniform','volume'].includes(item.scaleY)) unsupported(item.name + ' 的物理 scaleY')
+      }
+      item.inertia ??= .5
+      item.damping ??= .85
+    }
+    groups[type].push(item)
+  }
+  if (doc.constraints) {
+    Object.assign(doc, groups)
+    delete doc.constraints
+  }
+  for (const skin of doc.skins || []) {
+    for (const [slot, attachments] of Object.entries(skin.attachments || {})) for (const item of Object.values(attachments)) {
+      if (!item.source || !['mesh','linkedmesh'].includes(item.type)) continue
+      item.parent = item.source
+      delete item.source
+      if (item.slot === slot) delete item.slot
+    }
+  }
+}
+
+function defineEntry(record, name, value) {
+  Object.defineProperty(record, name, { value, writable: true, enumerable: true, configurable: true })
+  return value
 }
 
 function normalizeSkins(doc) {
@@ -87,13 +142,17 @@ function normalizeSkins(doc) {
   const push = (name, data) => {
     if (!data) return
     const skin = { name: name || 'default', attachments: {} }
-    // 可能已经是 {attachments:{}} 结构
+    if (data.color && data.attachments) skin.color = data.color
+    const membership = ['bones', 'ik', 'transform', 'path', 'physics','slider']
     const atts = data.attachments || data
+    for (const key of membership) {
+      if (Array.isArray(data[key])) skin[key] = data[key]
+    }
     for (const slotName of Object.keys(atts)) {
-      if (slotName === 'bones' || slotName === 'ik' || slotName === 'transform' || slotName === 'path') continue
+      if (atts === data && (membership.includes(slotName) || slotName === 'name')) continue
       const slotAtts = atts[slotName]
       if (!slotAtts || typeof slotAtts !== 'object') continue
-      skin.attachments[slotName] = slotAtts
+      defineEntry(skin.attachments, slotName, slotAtts)
     }
     out.push(skin)
   }
@@ -111,88 +170,194 @@ function normalizeSkins(doc) {
   return out
 }
 
-function normalizeAttachment(at, name, doc) {
-  at = at || {}
-  const type = at.type || 'region'
-  at.type = type
-  if (at.name && at.name !== name) delete at.name
-  if (type === 'mesh' || type === 'linkedmesh') {
-    if (at.parent) { at.type = 'linkedmesh'; return at }
-    const uvs = at.uvs || []
-    const verts = at.vertices || []
-    const vcount = uvs.length / 2
-    if (verts.length !== vcount * 2 && !at.bones) {
-      // 解码加权顶点: [count, boneIdx, x, y, weight, ...]
-      const bones = []
-      const weights = []
-      let i = 0
-      let truncated = false
-      while (i < verts.length) {
-        const n = verts[i++]
-        const infl = []
-        for (let k = 0; k < n; k++) {
-          // 一条影响占 4 个数（骨骼下标 + x + y + 权重），不足就停下并标记，避免读出 undefined → NaN
-          if (i + 3 >= verts.length) { truncated = true; break }
-          infl.push(verts[i], verts[i + 1], verts[i + 2], verts[i + 3])
-          i += 4
-        }
-        bones.push(infl.length / 4)
-        for (let k = 0; k < infl.length; k += 4) {
-          bones.push(infl[k])
-          weights.push(infl[k + 1], infl[k + 2], infl[k + 3])
-        }
-        if (truncated) break
-      }
-      if (truncated) console.warn('加权顶点数据不完整，已截断:', name, verts.length)
-      at.bones = bones
-      at.vertices = weights
+function decodeWeightedVertices(att, count) {
+  const vertices = att.vertices || []
+  if (att.bones || !count || vertices.length === count * 2) return
+  const bones = [], weights = []
+  for (let index = 0, v = 0; v < count; v++) {
+    const declared = vertices[index++]
+    const available = Math.max(0, Math.floor((vertices.length - index) / 4))
+    const influences = Number.isInteger(declared) && declared > 0 ? Math.min(declared, available) : 0
+    const countIndex = bones.length
+    bones.push(0)
+    for (let i = 0; i < influences; i++) {
+      const bone = vertices[index++], x = vertices[index++], y = vertices[index++], weight = vertices[index++]
+      if (!Number.isInteger(bone) || ![x, y, weight].every(Number.isFinite)) continue
+      bones[countIndex]++
+      bones.push(bone)
+      weights.push(x, y, weight)
     }
-    if (at.hull == null) at.hull = 0
-    at.uvs = uvs
-    at.triangles = at.triangles || []
-  } else if (type === 'boundingbox' || type === 'path' || type === 'clipping') {
-    if (!at.vertexCount) at.vertexCount = (at.vertices || []).length / 2
   }
-  if (type === 'region') {
-    at.width = at.width || 0
-    at.height = at.height || 0
-  }
-  return at
+  att.bones = bones
+  att.vertices = weights
 }
 
-function normalizeAnimation(anim) {
-  const fixKeys = (keys) => {
-    if (!Array.isArray(keys)) return
-    for (const k of keys) {
-      if (typeof k.curve === 'number') {
-        k.curve = [k.curve, k.c2 == null ? 0 : k.c2, k.c3 == null ? 1 : k.c3, k.c4 == null ? 1 : k.c4]
-        delete k.c2; delete k.c3; delete k.c4
-      }
-      if (k.time == null) k.time = 0
-    }
-    keys.sort((a, b) => a.time - b.time)
+function normalizeAttachment(att, name) {
+  att ||= {}
+  att.type ||= 'region'
+  if (att.name && att.name !== name) {
+    // Spine uses a different display name as the default atlas path.
+    att.path ||= att.name
+    delete att.name
   }
-  for (const group of ['bones', 'slots', 'ik', 'transform']) {
-    for (const tracks of Object.values(anim[group] || {})) {
-      for (const keys of Object.values(tracks)) fixKeys(keys)
+  if (att.type === 'mesh' || att.type === 'linkedmesh') {
+    if (att.parent) { att.type = 'linkedmesh'; return att }
+    att.uvs ||= []
+    decodeWeightedVertices(att, att.uvs.length / 2)
+    att.hull ??= 0
+    att.triangles ||= []
+  } else if (['boundingbox', 'path', 'clipping'].includes(att.type)) {
+    att.vertexCount ||= (att.vertices || []).length / 2
+    decodeWeightedVertices(att, att.vertexCount)
+  } else if (att.type === 'region') {
+    att.width ||= 0
+    att.height ||= 0
+  }
+  return att
+}
+
+const boneChannels = {
+  rotate: ['angle'],
+  translate: ['x', 'y'], translatex: ['value'], translatey: ['value'],
+  scale: ['x', 'y'], scalex: ['value'], scaley: ['value'],
+  shear: ['x', 'y'], shearx: ['value'], sheary: ['value'],
+}
+const slotChannels = { rgba: 4, rgb: 3, rgba2: 7, rgb2: 6, alpha: 1 }
+const mixFields = ['mixRotate', 'mixX', 'mixY', 'mixScaleX', 'mixScaleY', 'mixShearY']
+
+function orderKeys(keys) {
+  if (!Array.isArray(keys)) return
+  for (const key of keys) {
+    if (typeof key.curve === 'number') {
+      key.curve = [key.curve, key.c2 ?? 0, key.c3 ?? 1, key.c4 ?? 1]
+      delete key.c2
+      delete key.c3
+      delete key.c4
+    }
+    key.time ??= 0
+  }
+  keys.sort((a, b) => a.time - b.time)
+}
+
+function readAbsoluteCurves(keys, channels) {
+  if (!Array.isArray(keys)) return
+  for (const key of keys) {
+    const curve = key.curve
+    if (!key.curveAbsolute && Array.isArray(curve) && typeof curve[0] === 'number' &&
+        curve.length >= 4 * channels) {
+      key.curveAbsolute = Array.from({ length: channels }, (_, channel) => curve.slice(channel * 4, channel * 4 + 4))
+      delete key.curve
+    }
+  }
+}
+
+function normalizeAnimation(anim, modern, version) {
+  if (anim.path && !anim.paths) { anim.paths = anim.path; delete anim.path }
+  if (anim.draworder && !anim.drawOrder) { anim.drawOrder = anim.draworder; delete anim.draworder }
+
+  for (const tracks of Object.values(anim.bones || {})) {
+    for (const [original, keys] of Object.entries(tracks)) {
+      if (!Array.isArray(keys)) continue
+      const kind = original.toLowerCase()
+      if (kind !== original && boneChannels[kind] && !tracks[kind]) {
+        tracks[kind] = keys
+        delete tracks[original]
+      }
+      if (modern && boneChannels[kind]) {
+        // Shadow Dance previously generated 4.2.0 JSON using 3.8's rotate field
+        // and normalized curve format; keep those already-exported files usable.
+        const legacy = kind === 'rotate' && keys.some((key) => key.angle != null)
+        if (!legacy) readAbsoluteCurves(keys, boneChannels[kind].length)
+      }
+      if (kind === 'rotate') for (const key of keys) key.angle ??= key.value ?? 0
+      orderKeys(keys)
+    }
+  }
+  for (const tracks of Object.values(anim.slots || {})) {
+    for (const [kind, keys] of Object.entries(tracks)) {
+      if (modern && slotChannels[kind]) readAbsoluteCurves(keys, slotChannels[kind])
+      orderKeys(keys)
+    }
+    if (tracks.rgba && !tracks.color) { tracks.color = tracks.rgba; delete tracks.rgba }
+    if (tracks.rgba2 && !tracks.twoColor) { tracks.twoColor = tracks.rgba2; delete tracks.rgba2 }
+  }
+  for (const keys of Object.values(anim.ik || {})) {
+    if (modern) readAbsoluteCurves(keys, 2)
+    orderKeys(keys)
+  }
+  for (const keys of Object.values(anim.transform || {})) {
+    if (modern) readAbsoluteCurves(keys, mixFields.length)
+    orderKeys(keys)
+  }
+  for (const tracks of Object.values(anim.paths || {})) {
+    if (Array.isArray(tracks)) orderKeys(tracks)
+    else for (const [kind, keys] of Object.entries(tracks)) {
+      if (modern) readAbsoluteCurves(keys, kind === 'mix' ? 3 : 1)
+      orderKeys(keys)
+    }
+  }
+  for (const tracks of Object.values(anim.physics || {})) {
+    for (const [kind, keys] of Object.entries(tracks)) {
+      if (modern && kind !== 'reset') readAbsoluteCurves(keys, 1)
+      orderKeys(keys)
+    }
+  }
+
+  // 对外 4.x 的 FFD 横轴是动画时间，纵轴是变形进度。内部只维护一份归一化轨道。
+  const wireDeforms = new Set()
+  for (const [skinName, slots] of Object.entries(anim.attachments || {})) {
+    for (const [slotName, attachments] of Object.entries(slots)) {
+      for (const [name, tracks] of Object.entries(attachments)) {
+        if (Array.isArray(tracks.deform)) {
+          wireDeforms.add(tracks.deform)
+          const skins = anim.deform ||= {}
+          const slotMap = Object.hasOwn(skins, skinName) ? skins[skinName] : defineEntry(skins, skinName, {})
+          const attachmentMap = Object.hasOwn(slotMap, slotName) ? slotMap[slotName] : defineEntry(slotMap, slotName, {})
+          if (!Object.hasOwn(attachmentMap, name)) defineEntry(attachmentMap, name, tracks.deform)
+          delete tracks.deform
+        }
+        if (Array.isArray(tracks.sequence)) {
+          orderKeys(tracks.sequence)
+          let delay = 0
+          for (const key of tracks.sequence) {
+            key.delay ??= delay
+            delay = key.delay
+          }
+        }
+      }
     }
   }
   if (anim.deform) {
     for (const skin of Object.values(anim.deform)) {
       for (const slot of Object.values(skin)) {
-        for (const keys of Object.values(slot)) fixKeys(keys)
+        for (const keys of Object.values(slot)) {
+          orderKeys(keys)
+          if (!modern || !(wireDeforms.has(keys) || /^4\.0(?:\.|$)/.test(version))) continue
+          for (let i = 0; i + 1 < keys.length; i++) {
+            const k = keys[i], span = keys[i + 1].time - k.time
+            if (!(span > 0 && Array.isArray(k.curve) && typeof k.curve[0] === 'number')) continue
+            const [x1, y1, x2, y2] = k.curve
+            k.curve = [(x1 - k.time) / span, y1, (x2 - k.time) / span, y2]
+          }
+        }
       }
     }
   }
-  if (anim.drawOrder) anim.drawOrder.sort((a, b) => (a.time || 0) - (b.time || 0))
-  if (anim.events) anim.events.sort((a, b) => (a.time || 0) - (b.time || 0))
+  for (const tracks of Object.values(anim.slider || {})) for (const keys of Object.values(tracks)) {
+    if (modern) readAbsoluteCurves(keys,1)
+    if (Array.isArray(keys)) for (const key of keys) key.value ??= 1
+    orderKeys(keys)
+  }
+  for (const folder of anim.drawOrderFolder || []) orderKeys(folder.keys)
+  orderKeys(anim.drawOrder)
+  orderKeys(anim.events)
 }
 
 // ------------------------------------------------------------------ 导出
 export function animationDuration(anim) {
   const native = anim.dst
   let d = native?.fps > 0 && Array.isArray(native.frames) ? native.frames.length / native.fps : 0
-  const bump = (keys) => { for (const k of keys || []) d = Math.max(d, k.time || 0) }
+  const bump = (keys) => { if (Array.isArray(keys)) for (const k of keys) d = Math.max(d, k.time || 0) }
   for (const tracks of Object.values(anim.bones || {})) for (const keys of Object.values(tracks)) bump(keys)
   for (const tracks of Object.values(anim.slots || {})) for (const keys of Object.values(tracks)) bump(keys)
   for (const tracks of Object.values(anim.ik || {})) bump(tracks)
@@ -202,357 +367,22 @@ export function animationDuration(anim) {
     else for (const keys of Object.values(tracks)) bump(keys)
   }
   if (anim.deform) for (const skin of Object.values(anim.deform)) for (const slot of Object.values(skin)) for (const keys of Object.values(slot)) bump(keys)
+  for (const tracks of Object.values(anim.physics || {})) for (const keys of Object.values(tracks)) bump(keys)
+  for (const tracks of Object.values(anim.slider || {})) for (const keys of Object.values(tracks)) bump(keys)
+  for (const folder of anim.drawOrderFolder || []) bump(folder.keys)
+  if (anim.attachments) {
+    for (const skin of Object.values(anim.attachments)) for (const slot of Object.values(skin)) {
+      for (const tracks of Object.values(slot)) bump(tracks.sequence)
+    }
+  }
+  for (const keys of Object.values(anim.studioInputs || {})) bump(keys)
+  if (Number.isFinite(anim.duration)) d = Math.max(d, anim.duration)
   bump(anim.drawOrder)
   bump(anim.events)
   return Math.round(d * 10000) / 10000
 }
 
-function encVertices(att, version) {
-  if (!att.bones) return (att.vertices || []).map((v) => round(v, 4))
-  const bones = att.bones
-  const weights = att.vertices || []
-  const out = []
-  let bi = 0, wi = 0
-  while (bi < bones.length) {
-    const n = bones[bi++]
-    out.push(n)
-    for (let k = 0; k < n; k++) {
-      out.push(bones[bi++])
-      out.push(round(weights[wi++], 4))
-      out.push(round(weights[wi++], 4))
-      out.push(round(weights[wi++], 5))
-    }
-  }
-  void version
-  return out
-}
-
-function encCurve(k, channels, version) {
-  const c = k.curve
-  if (c == null) return null
-  if (c === 'stepped') return 'stepped'
-  if (!Array.isArray(c)) return null
-  if (typeof c[0] === 'number') {
-    // 单条曲线（所有通道共用）：3.8 / 4.x 都接受扁平数组
-    return c.map((v) => round(v, 4))
-  }
-  const arr = c.map((sub) => sub.map((v) => round(v, 4)))
-  // 各通道曲线相同时，4.x 也允许写单条曲线（与 3.8 一致，文件更小）
-  const allSame = arr.every((sub) => sub.length === arr[0].length && sub.every((v, i) => Math.abs(v - arr[0][i]) < 1e-9))
-  if (allSame) return arr[0]
-  if (version.startsWith('3.8')) return arr[0]
-  return channels > 1 ? arr : arr[0]
-}
-
-function encodeKey(k, props, channels, version, out) {
-  out.time = round(k.time || 0, 4)
-  for (const p of props) {
-    if (k[p] !== undefined) out[p] = typeof k[p] === 'number' ? round(k[p], 5) : k[p]
-  }
-  const c = encCurve(k, channels, version)
-  if (c != null) out.curve = c
-  return out
-}
-
-export function serializeDoc(doc, opts = {}) {
-  const version = opts.version || '4.2.0'
-  const out = {
-    skeleton: {
-      hash: doc.skeleton && doc.skeleton.hash ? doc.skeleton.hash : undefined,
-      spine: version,
-      x: undefined, y: undefined,
-      width: doc.skeleton && doc.skeleton.width ? round(doc.skeleton.width, 2) : undefined,
-      height: doc.skeleton && doc.skeleton.height ? round(doc.skeleton.height, 2) : undefined,
-      fps: doc.skeleton && doc.skeleton.fps && doc.skeleton.fps !== 30 ? doc.skeleton.fps : undefined,
-      images: doc.skeleton && doc.skeleton.images != null ? doc.skeleton.images : undefined,
-      audio: doc.skeleton && doc.skeleton.audio != null ? doc.skeleton.audio : undefined,
-    },
-    bones: [],
-    slots: [],
-    ik: [],
-    transform: [],
-    path: [],
-    skins: [],
-    events: {},
-    animations: {},
-  }
-  for (const k of Object.keys(out.skeleton)) if (out.skeleton[k] === undefined) delete out.skeleton[k]
-
-  for (const b of doc.bones || []) {
-    const o = { name: b.name }
-    if (b.parent) o.parent = b.parent
-    if (b.length) o.length = round(b.length, 4)
-    if (b.x) o.x = round(b.x, 4)
-    if (b.y) o.y = round(b.y, 4)
-    if (b.rotation) o.rotation = round(b.rotation, 4)
-    if (b.scaleX != null && b.scaleX !== 1) o.scaleX = round(b.scaleX, 4)
-    if (b.scaleY != null && b.scaleY !== 1) o.scaleY = round(b.scaleY, 4)
-    if (b.shearX) o.shearX = round(b.shearX, 4)
-    if (b.shearY) o.shearY = round(b.shearY, 4)
-    if (b.transform && b.transform !== 'normal') o.transform = transformToSpine(b.transform)
-    if (b.skin) o.skin = true
-    if (b.color) o.color = b.color
-    out.bones.push(o)
-  }
-  for (const s of doc.slots || []) {
-    const o = { name: s.name, bone: s.bone }
-    if (s.attachment) o.attachment = s.attachment
-    if (s.color && s.color.toLowerCase() !== 'ffffffff') o.color = s.color
-    if (s.dark) o.dark = s.dark
-    if (s.blend && s.blend !== 'normal') o.blend = s.blend
-    out.slots.push(o)
-  }
-  for (const c of doc.ik || []) {
-    const o = { name: c.name, bones: c.bones, target: c.target }
-    if (c.order != null) o.order = c.order
-    if (c.mix != null && c.mix !== 1) o.mix = round(c.mix, 4)
-    if (c.softness) o.softness = round(c.softness, 4)
-    if (c.bendPositive === false) o.bendPositive = false
-    if (c.compress) o.compress = true
-    if (c.stretch) o.stretch = true
-    if (c.uniform) o.uniform = true
-    if (c.skin) o.skin = true
-    out.ik.push(o)
-  }
-  for (const c of doc.transform || []) {
-    const o = { name: c.name, bones: c.bones, target: c.target }
-    if (c.order != null) o.order = c.order
-    if (c.local) o.local = true
-    if (c.relative) o.relative = true
-    for (const [src, dst] of [['rotation', 'rotation'], ['x', 'x'], ['y', 'y'], ['scaleX', 'scaleX'], ['scaleY', 'scaleY'], ['shearY', 'shearY']]) {
-      if (c[src]) o[dst] = round(c[src], 4)
-    }
-    if (c.rotateMix != null && c.rotateMix !== 1) o.rotateMix = round(c.rotateMix, 4)
-    if (c.translateMix != null && c.translateMix !== 1) o.translateMix = round(c.translateMix, 4)
-    if (c.scaleMix != null && c.scaleMix !== 1) o.scaleMix = round(c.scaleMix, 4)
-    if (c.shearMix != null && c.shearMix !== 1) o.shearMix = round(c.shearMix, 4)
-    if (c.skin) o.skin = true
-    out.transform.push(o)
-  }
-  for (const c of doc.path || []) {
-    const o = { name: c.name, bones: c.bones, target: c.target }
-    if (c.order != null) o.order = c.order
-    if (c.positionMode && c.positionMode !== 'percent') o.positionMode = c.positionMode
-    if (c.spacingMode && c.spacingMode !== 'length') o.spacingMode = c.spacingMode
-    if (c.rotateMode && c.rotateMode !== 'tangent') o.rotateMode = c.rotateMode
-    if (c.rotation) o.rotation = round(c.rotation, 4)
-    if (c.position) o.position = round(c.position, 4)
-    if (c.spacing) o.spacing = round(c.spacing, 4)
-    if (c.rotateMix != null && c.rotateMix !== 1) o.rotateMix = round(c.rotateMix, 4)
-    if (c.translateMix != null && c.translateMix !== 1) o.translateMix = round(c.translateMix, 4)
-    if (c.skin) o.skin = true
-    out.path.push(o)
-  }
-
-  for (const skin of doc.skins || []) {
-    const so = { name: skin.name, attachments: {} }
-    if (skin.bones) so.bones = skin.bones
-    if (skin.ik) so.ik = skin.ik
-    for (const [slotName, atts] of Object.entries(skin.attachments || {})) {
-      const m = {}
-      for (const [name, at] of Object.entries(atts)) {
-        const e = encodeAttachment(at, name)
-        if (e) m[name] = e
-      }
-      if (Object.keys(m).length) so.attachments[slotName] = m
-    }
-    out.skins.push(so)
-  }
-  for (const [name, def] of Object.entries(doc.events || {})) {
-    const o = {}
-    if (def.int) o.int = def.int
-    if (def.float) o.float = def.float
-    if (def.string) o.string = def.string
-    if (def.audio) o.audio = def.audio
-    if (def.volume != null && def.volume !== 1) o.volume = def.volume
-    if (def.balance) o.balance = def.balance
-    out.events[name] = o
-  }
-
-  for (const [name, anim] of Object.entries(doc.animations || {})) {
-    out.animations[name] = encodeAnimation(anim, version)
-  }
-  // 清理空数组
-  for (const k of ['ik', 'transform', 'path']) if (!out[k].length) delete out[k]
-  return out
-}
-
-function transformToSpine(t) {
-  switch (t) {
-    case 'onlytranslation': return 'onlyTranslation'
-    case 'norotationorreflection': return 'noRotationOrReflection'
-    case 'noscale': return 'noScale'
-    case 'noscaleorreflection': return 'noScaleOrReflection'
-    default: return 'normal'
-  }
-}
-
-function encodeAttachment(at, name) {
-  const type = at.type || 'region'
-  const o = {}
-  if (type !== 'region') o.type = type === 'linkedmesh' ? 'linkedmesh' : type
-  if (at.parent && type === 'linkedmesh') {
-    o.parent = at.parent
-    if (at.skin) o.skin = at.skin
-    if (at.deform === false) o.deform = false
-    if (at.path) o.path = at.path
-    return o
-  }
-  if (at.path && at.path !== name) o.path = at.path
-  if (type === 'region') {
-    if (at.x) o.x = round(at.x, 4)
-    if (at.y) o.y = round(at.y, 4)
-    if (at.rotation) o.rotation = round(at.rotation, 4)
-    if (at.scaleX != null && at.scaleX !== 1) o.scaleX = round(at.scaleX, 4)
-    if (at.scaleY != null && at.scaleY !== 1) o.scaleY = round(at.scaleY, 4)
-    o.width = round(at.width || 0, 4)
-    o.height = round(at.height || 0, 4)
-    if (at.color && at.color.toLowerCase() !== 'ffffffff') o.color = at.color
-  } else if (type === 'mesh') {
-    o.uvs = (at.uvs || []).map((v) => round(v, 5))
-    o.triangles = at.triangles || []
-    o.vertices = encVertices(at, '4.2.0')
-    if (at.hull) o.hull = at.hull
-    if (at.dstRegion) o.dstRegion = at.dstRegion
-    if (at.dstFrame != null) o.dstFrame = at.dstFrame
-    if (at.dstFrameBox) o.dstFrameBox = { x: at.dstFrameBox.x, y: at.dstFrameBox.y, w: at.dstFrameBox.w, h: at.dstFrameBox.h }
-    if (at.dstExportRect) o.dstExportRect = { x: at.dstExportRect.x, y: at.dstExportRect.y, w: at.dstExportRect.w, h: at.dstExportRect.h }
-    o.edges = at.edges && at.edges.length ? at.edges : undefined
-    // width/height 是「非必要数据」，原文件没有就不写
-    if (at.width > 0) o.width = round(at.width, 4)
-    if (at.height > 0) o.height = round(at.height, 4)
-    if (at.color && at.color.toLowerCase() !== 'ffffffff') o.color = at.color
-  } else if (type === 'boundingbox') {
-    o.vertexCount = at.vertexCount || (at.vertices || []).length / 2
-    o.vertices = (at.vertices || []).map((v) => round(v, 4))
-    if (at.color) o.color = at.color
-  } else if (type === 'path') {
-    if (at.closed != null) o.closed = !!at.closed
-    if (at.constantSpeed != null) o.constantSpeed = at.constantSpeed !== false
-    o.vertexCount = at.vertexCount || (at.vertices || []).length / 2
-    o.vertices = (at.vertices || []).map((v) => round(v, 4))
-    o.lengths = (at.lengths || []).map((v) => round(v, 4))
-    if (at.color) o.color = at.color
-  } else if (type === 'point') {
-    if (at.x) o.x = round(at.x, 4)
-    if (at.y) o.y = round(at.y, 4)
-    if (at.rotation) o.rotation = round(at.rotation, 4)
-    if (at.color) o.color = at.color
-  } else if (type === 'clipping') {
-    if (at.end) o.end = at.end
-    o.vertexCount = at.vertexCount || (at.vertices || []).length / 2
-    o.vertices = (at.vertices || []).map((v) => round(v, 4))
-    if (at.color) o.color = at.color
-  }
-  return o
-}
-
-function encodeAnimation(anim, version) {
-  const o = {}
-  if (anim.bones && Object.keys(anim.bones).length) {
-    o.bones = {}
-    for (const [boneName, tracks] of Object.entries(anim.bones)) {
-      const t = {}
-      for (const [trackName, keys] of Object.entries(tracks)) {
-        if (!keys || !keys.length) continue
-        if (trackName === 'rotate') t.rotate = keys.map((k) => encodeKey(k, ['angle'], 1, version, {}))
-        else if (trackName === 'translate') t.translate = keys.map((k) => encodeKey(k, ['x', 'y'], 2, version, {}))
-        else if (trackName === 'scale') t.scale = keys.map((k) => encodeKey(k, ['x', 'y'], 2, version, {}))
-        else if (trackName === 'shear') t.shear = keys.map((k) => encodeKey(k, ['x', 'y'], 2, version, {}))
-      }
-      if (Object.keys(t).length) o.bones[boneName] = t
-    }
-    if (!Object.keys(o.bones).length) delete o.bones
-  }
-  if (anim.slots && Object.keys(anim.slots).length) {
-    o.slots = {}
-    for (const [slotName, tracks] of Object.entries(anim.slots)) {
-      const t = {}
-      if (tracks.attachment && tracks.attachment.length) {
-        t.attachment = tracks.attachment.map((k) => {
-          const e = { time: round(k.time || 0, 4) }
-          if (k.name != null) e.name = k.name
-          if (k.curve != null) e.curve = k.curve
-          return e
-        })
-      }
-      if (tracks.color && tracks.color.length) t.color = tracks.color.map((k) => encodeKey(k, ['color'], 1, version, {}))
-      if (tracks.twoColor && tracks.twoColor.length) {
-        t.twoColor = tracks.twoColor.map((k) => encodeKey(k, ['light', 'dark'], 1, version, {}))
-      }
-      if (Object.keys(t).length) o.slots[slotName] = t
-    }
-    if (!Object.keys(o.slots).length) delete o.slots
-  }
-  if (anim.ik && Object.keys(anim.ik).length) {
-    o.ik = {}
-    for (const [name, keys] of Object.entries(anim.ik)) {
-      if (!keys || !keys.length) continue
-      o.ik[name] = keys.map((k) => encodeKey(k, ['mix', 'softness', 'bendPositive', 'compress', 'stretch'], 1, version, {}))
-    }
-  }
-  if (anim.transform && Object.keys(anim.transform).length) {
-    o.transform = {}
-    for (const [name, keys] of Object.entries(anim.transform)) {
-      if (!keys || !keys.length) continue
-      o.transform[name] = keys.map((k) => encodeKey(k, ['rotateMix', 'translateMix', 'scaleMix', 'shearMix'], 4, version, {}))
-    }
-  }
-  const pathTracks = anim.paths || anim.path
-  if (pathTracks && Object.keys(pathTracks).length) {
-    o.paths = {}
-    for (const [name, tracks] of Object.entries(pathTracks)) {
-      const t = {}
-      if (Array.isArray(tracks)) t.position = tracks.map((k) => encodeKey(k, ['position'], 1, version, {}))
-      else {
-        if (tracks.position) t.position = tracks.position.map((k) => encodeKey(k, ['position'], 1, version, {}))
-        if (tracks.spacing) t.spacing = tracks.spacing.map((k) => encodeKey(k, ['spacing'], 1, version, {}))
-        if (tracks.mix) t.mix = tracks.mix.map((k) => encodeKey(k, ['rotateMix', 'translateMix'], 2, version, {}))
-      }
-      if (Object.keys(t).length) o.paths[name] = t
-    }
-    if (!Object.keys(o.paths).length) delete o.paths
-  }
-  if (anim.deform && Object.keys(anim.deform).length) {
-    o.deform = {}
-    for (const [skinName, slots] of Object.entries(anim.deform)) {
-      const so = {}
-      for (const [slotName, atts] of Object.entries(slots)) {
-        const ao = {}
-        for (const [attName, keys] of Object.entries(atts)) {
-          ao[attName] = keys.map((k) => {
-            const e = { time: round(k.time || 0, 4) }
-            if (k.vertices) e.vertices = k.vertices.map((v) => round(v, 4))
-            if (k.offset) e.offset = k.offset
-            if (k.curve != null) e.curve = encCurve(k, 1, version)
-            return e
-          })
-        }
-        if (Object.keys(ao).length) so[slotName] = ao
-      }
-      if (Object.keys(so).length) o.deform[skinName] = so
-    }
-  }
-  if (anim.drawOrder && anim.drawOrder.length) {
-    o.drawOrder = anim.drawOrder.map((k) => {
-      const e = { time: round(k.time || 0, 4) }
-      if (k.offsets) e.offsets = k.offsets.map((x) => ({ slot: x.slot, offset: x.offset }))
-      return e
-    })
-  }
-  if (anim.events && anim.events.length) {
-    o.events = anim.events.map((k) => {
-      const e = { time: round(k.time || 0, 4), name: k.name }
-      if (k.int) e.int = k.int
-      if (k.float) e.float = k.float
-      if (k.string) e.string = k.string
-      if (k.volume != null && k.volume !== 1) e.volume = k.volume
-      if (k.balance) e.balance = k.balance
-      return e
-    })
-  }
-  return o
-}
+export { serializeDoc, spineExportReport } from './spine-write.js'
 
 /** 统计文档信息 */
 export function docStats(doc) {

@@ -5,6 +5,7 @@ import { regionToCanvas } from './automsh.js'
 import { parsePsd } from './psd.js'
 import { encodePsd } from './psdwrite.js'
 import { DEG } from './math.js'
+import { normName } from './assets.js'
 
 function textureOf(assets, att) {
   const r = assets.findRegion(att.path || att.__name)
@@ -60,10 +61,12 @@ export function exportFramePsd(state) {
   const meta = []
   const skipped = []
   const used = new Set()
-  for (const slot of skel.slots) {
+  for (const index of skel.drawOrder) {
+    const slot = skel.slots[index]
     if (state.hiddenSlots && state.hiddenSlots.has(slot.name)) { skipped.push(slot.name); continue }
     const att = skel.currentAttachment(slot)
     if (!att || !['region', 'mesh', 'linkedmesh'].includes(att.type || 'region')) continue
+    const source = skel.attachmentSource.get(skel.getAttachment(slot.index, slot.attachmentName))
     const tex = textureOf(state.assets, att)
     if (!tex) { skipped.push(slot.name); continue }
     const bm = slot.bone ? slot.bone.world : { a: 1, b: 0, c: 0, d: 1, x: 0, y: 0 }
@@ -103,7 +106,7 @@ export function exportFramePsd(state) {
     used.add(name)
     layers.push({ name, x: px, y: py, w: bb.w, h: bb.h, rgba: cid.data })
     meta.push({
-      name, slot: slot.name, attachment: slot.attachmentName, type: att.type || 'region',
+      name, slot: slot.name, skin: source?.skin, attachment: slot.attachmentName, type: att.type || 'region',
       textureW: tex.w, textureH: tex.h, rot, scale, world: [wx, wy],
       // 回灌时用：内容相对附件中心的偏移（PSD 像素）与裁切尺寸
       offX: rect.offX, offY: rect.offY, boxR: R,
@@ -128,15 +131,22 @@ export async function applyFramePsd(state, psdBytes, meta) {
   if (!meta || meta.app !== 'ossa-frame-psd') throw new Error('参数文件不匹配（缺少 ossa-frame-psd 标记）')
   const parsed = parsePsd(psdBytes)
   const byName = new Map(parsed.layers.map((l) => [l.name, l]))
-  const skin = state.defaultSkin()
-  let replaced = 0
+  const assets = state.assets.clone()
+  // Fuzzy lookup can match every suffix of "reskin_torso" to "torso".
+  const taken = new Set([...assets.images.keys(), ...assets.regions.keys()].map(normName))
+  const pending = []
   const missing = []
   for (const L of meta.layers || []) {
     const src = byName.get(L.name)
     if (!src) { missing.push(L.name); continue }
     const slot = state.doc.slots.find((s) => s.name === L.slot)
     if (!slot) { missing.push(L.name); continue }
-    const att = skin.attachments[L.slot] && skin.attachments[L.slot][slot.attachment]
+    // A frame can show an animated attachment, or a different source skin from the active top layer.
+    const key = L.attachment ?? slot.attachment
+    const skin = L.skin != null ? state.doc.skins.find(s => s.name === L.skin)
+      : state.attachmentTarget(slot.name, key)?.skin
+    const table = skin?.attachments?.[slot.name]
+    const att = table && Object.hasOwn(table, key) && table[key]
     if (!att) { missing.push(L.name); continue }
     const tw = Math.max(1, Math.round(L.textureW))
     const th = Math.max(1, Math.round(L.textureH))
@@ -157,16 +167,22 @@ export async function applyFramePsd(state, psdBytes, meta) {
     const offX = L.offX == null ? -src.width / 2 : L.offX
     const offY = L.offY == null ? -src.height / 2 : L.offY
     octx.drawImage(layerCanvas, offX, offY)
-    const name = 'reskin_' + L.slot
-    if (state.assets.images.has(name)) state.assets.removeImage(name)
-    state.assets.addImage(name, { image: out, width: tw, height: th })
-    att.path = name
-    if (att.type === 'region') { att.width = tw; att.height = th }
-    replaced++
+    const base = 'reskin_' + L.slot
+    let name = base, n = 1
+    while (taken.has(normName(name))) name = base + '_' + ++n
+    taken.add(normName(name))
+    assets.addImage(name, { image: out, width: tw, height: th })
+    pending.push({ att, name })
   }
-  state.skel.clearAttachmentCache()
-  state.applyPose()
-  state.dirty = true
-  state.emit('assets')
+  const replaced = pending.length
+  if (replaced) {
+    state.beginEdit('PSD', { assets: true })
+    state.assets = assets
+    for (const { att, name } of pending) att.path = name
+    state.skel.clearAttachmentCache()
+    state.endEdit()
+    state.applyPose()
+    state.emit('assets')
+  }
   return { replaced, missing, total: (meta.layers || []).length }
 }

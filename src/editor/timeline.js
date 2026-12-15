@@ -1,15 +1,19 @@
 // 骨匠 OSSA — 时间轴：摄影表（dopesheet）+ 曲线图
-import { applyCurve, clamp, curveOf } from '../core/math.js'
-import { ensureTrack, sampleMulti } from '../core/skeleton.js'
-import { createTranslator, formatDecimal } from '../i18n/index.js'
+import { clamp, curveOf } from '../core/math.js'
+import { ensureTrack } from '../core/skeleton.js'
+import { curveChannels, keyRef, sameKey, plotCurve, setHandle } from './curves.js'
+import { createTranslator, formatDecimal, onLocaleChange } from '../i18n/index.js'
 import { editorMessages } from '../i18n/editor.js'
+import { timelineWorkflowMessages } from '../i18n/timeline-workflow.js'
 
 const t = createTranslator(editorMessages)
+const workflowText = createTranslator(timelineWorkflowMessages)
 
 const LABEL_W = 178
 const RULER_H = 22
 const ROW_H = 19
 const HEADER_KEY = 7
+const TIME_EPSILON = 1e-6
 
 export class Timeline {
   constructor(state, canvas, opts = {}) {
@@ -62,6 +66,104 @@ export class Timeline {
   formatPosition(time, frame = this.frameAt(time)) {
     return this.unit === 'frames' ? t('{frame} 帧', { frame }) : t('{time} 秒', { time: fmt(time) })
   }
+  get keyframeScope() {
+    const selection = this.state.sel
+    const kind = selection.activeObject
+    return kind && selection[kind] ? { kind, name: selection[kind] } : null
+  }
+
+  bindKeyframeNavigation(previousButton, nextButton, label) {
+    this.keyframeNavigation = { previousButton, nextButton, label }
+    previousButton.addEventListener('click', () => this.jumpToKeyframe(-1))
+    nextButton.addEventListener('click', () => this.jumpToKeyframe(1))
+    for (const event of ['anim', 'doc', 'keys', 'rebuild', 'sel']) {
+      this.state.on(event, () => this.refreshKeyframeNavigation())
+    }
+    this.state.on('time', () => this.updateKeyframeNavigation())
+    onLocaleChange(() => this.updateKeyframeNavigation())
+    this.refreshKeyframeNavigation()
+  }
+
+  refreshKeyframeNavigation() {
+    const scope = this.keyframeScope
+    const times = new Set()
+    const duration = this.state.duration()
+    for (const row of this.state.timelineRows({ allBones: !scope || scope.kind !== 'bone' })) {
+      if (scope && !matchesObject(row, scope)) continue
+      for (const key of row.keys || []) {
+        const time = key.time ?? 0
+        if (Number.isFinite(time) && time >= 0) times.add(Math.min(duration, time))
+      }
+    }
+    this.keyframeTimes = [...times].sort((a, b) => a - b)
+    this.updateKeyframeNavigation()
+  }
+
+  adjacentKeyframe(direction) {
+    const times = this.keyframeTimes || []
+    const previous = direction < 0
+    const threshold = this.state.time + direction * TIME_EPSILON
+    let start = 0
+    let end = times.length
+    while (start < end) {
+      const middle = Math.floor((start + end) / 2)
+      const pastKey = previous ? times[middle] < threshold : times[middle] <= threshold
+      if (pastKey) start = middle + 1
+      else end = middle
+    }
+    return times[previous ? start - 1 : start]
+  }
+
+  updateKeyframeNavigation() {
+    if (!this.keyframeNavigation) return
+    const { previousButton, nextButton, label } = this.keyframeNavigation
+    const scope = this.keyframeScope
+    const scopeLabel = scope
+      ? workflowText(scope.kind === 'bone' ? '骨骼 {name}' : '插槽 {name}', scope)
+      : workflowText('整个动画')
+    const groupLabel = workflowText('关键帧')
+    if (label.textContent !== groupLabel) label.textContent = groupLabel
+    for (const [button, direction, nameKey, shortcutKey, unavailableKey] of [
+      [previousButton, -1, '上一个关键帧', 'Page Up', '没有更早的关键帧'],
+      [nextButton, 1, '下一个关键帧', 'Page Down', '没有更晚的关键帧'],
+    ]) {
+      const time = this.adjacentKeyframe(direction)
+      const name = workflowText(nameKey)
+      const detail = time == null ? workflowText(unavailableKey) : this.formatPosition(time)
+      const title = `${name} (${workflowText(shortcutKey)}) · ${scopeLabel} · ${detail}`
+      const accessibleName = name + ' · ' + scopeLabel
+      if (button.getAttribute('aria-label') !== accessibleName) button.setAttribute('aria-label', accessibleName)
+      const disabled = String(time == null)
+      if (button.getAttribute('aria-disabled') !== disabled) button.setAttribute('aria-disabled', disabled)
+      if (button.title !== title) button.title = title
+    }
+  }
+
+  jumpToKeyframe(direction) {
+    const time = this.adjacentKeyframe(direction)
+    if (time == null) return false
+    const width = Math.max(0, this.w - LABEL_W)
+    const margin = Math.min(26, width / 4)
+    const x = this.t2x(time)
+    if (x < LABEL_W + margin) this.scrollT = Math.max(0, time - margin / this.pxPerSec)
+    if (x > this.w - margin) this.scrollT = Math.max(0, time - (width - margin) / this.pxPerSec)
+    if (this.state.playing) this.state.setPlaying(false)
+    this.state.setTime(time)
+    return true
+  }
+
+  fitDurationScale() {
+    const width = Math.max(1, this.w - LABEL_W)
+    const usable = width - Math.min(24, width / 8)
+    return Math.min(4000, usable / Math.max(0.5, this.state.duration() || 1))
+  }
+
+  fitDuration() {
+    this.scrollT = 0
+    this.pxPerSec = this.fitDurationScale()
+    this.draw()
+  }
+
   get visibleRows() {
     const maxRows = Math.ceil((this.h - RULER_H) / ROW_H)
     return this.rows.slice(0, maxRows + 4)
@@ -97,6 +199,13 @@ export class Timeline {
       ctx.fillStyle = '#1b2231'
       ctx.fillRect(0, RULER_H, LABEL_W, H - RULER_H)
       this.drawLabels(ctx)
+      const d=this.drag
+      if (d?.type==='box') {
+        ctx.fillStyle='#ad99ff33'
+        ctx.strokeStyle='#d3c5ff'
+        ctx.fillRect(d.x,d.y,d.x2-d.x,d.y2-d.y)
+        ctx.strokeRect(d.x,d.y,d.x2-d.x,d.y2-d.y)
+      }
     }
   }
 
@@ -184,7 +293,7 @@ export class Timeline {
       for (const k of r.keys) {
         const x = this.t2x(k.time || 0)
         if (x < LABEL_W - 8 || x > W + 8) continue
-        const sel = s.sel.keys.some((sk) => sk.group === groupOf(r) && sk.name === r.name && sk.track === r.track && Math.abs(sk.time - (k.time || 0)) < 1e-4)
+        const sel = s.sel.keys.some(sk=>sameKey(sk,keyRef(r,k)))
         this.drawKey(ctx, x, cy, sel, k, r)
       }
       // 连接线
@@ -229,7 +338,7 @@ export class Timeline {
   drawPlayhead(ctx, dur) {
     const s = this.state
     const x = this.t2x(s.time)
-    if (x < LABEL_W) return
+    if (x < LABEL_W || x > this.w) return
     ctx.save()
     ctx.strokeStyle = '#ffd38d'
     ctx.lineWidth = 1
@@ -242,28 +351,34 @@ export class Timeline {
     const label = this.formatPosition(s.time, s.time === dur ? this.lastFrame(dur) : this.frameAt(s.time))
     const tw = ctx.measureText(label).width
     ctx.fillStyle = '#ffd38d'
-    ctx.fillRect(x + 2, 1, tw + 6, 12)
+    const labelLeft = clamp(x + 2, LABEL_W, Math.max(LABEL_W, this.w - tw - 6))
+    ctx.fillRect(labelLeft, 1, tw + 6, 12)
     ctx.fillStyle = '#111723'
-    ctx.fillText(label, x + 5, 10)
+    ctx.fillText(label, labelLeft + 3, 10)
     ctx.restore()
   }
 
   drawLabels(ctx) {
     const rows = this.rows
-    const s = this.state
+    const scope = this.keyframeScope
     ctx.save()
     for (let i = 0; i < rows.length; i++) {
       const y = this.rowY(i)
       if (y > this.h || y + ROW_H < RULER_H) continue
       const r = rows[i]
       const isHead = r.kind.endsWith('Head') || r.kind === 'drawOrder' || r.kind === 'events'
-      if (isHead) {
-        ctx.fillStyle = '#273146'
+      const active = matchesObject(r, scope)
+      if (isHead || active) {
+        ctx.fillStyle = active ? '#301f43' : '#273146'
         ctx.fillRect(0, y, LABEL_W, ROW_H)
+        if (active) {
+          ctx.fillStyle = '#b29bff'
+          ctx.fillRect(0, y, 2, ROW_H)
+        }
       }
       const indent = (r.indent || 0) * 12 + 8
       ctx.font = isHead ? '11px "Segoe UI", sans-serif' : '10.5px "Segoe UI", sans-serif'
-      ctx.fillStyle = isHead ? '#edf0f8' : '#bec8db'
+      ctx.fillStyle = active ? '#f1eaff' : isHead ? '#edf0f8' : '#bec8db'
       ctx.fillText(clipText(ctx, r.label, LABEL_W - indent - 10), indent, y + ROW_H - 5.5)
       if (isHead) {
         ctx.fillStyle = 'rgba(255,255,255,.06)'
@@ -285,125 +400,32 @@ export class Timeline {
     ctx.textAlign = 'right'
     ctx.fillText(count, LABEL_W - 8, 14)
     ctx.restore()
-    void s
   }
 
   // ---------------------------------------------------------------- 曲线图
-  drawGraph(ctx, dur) {
-    const s = this.state
-    const anim = s.doc.animations[s.animName]
-    const area = { x: LABEL_W + 54, y: RULER_H + 16, w: this.w - LABEL_W - 54, h: this.h - RULER_H - 26 }
-    const boneName = s.sel.bone || (anim && Object.keys(anim.bones || {})[0])
-    const tracks = (anim && anim.bones && anim.bones[boneName]) || {}
-    const defs = { rotate: ['angle', 0], translate: ['x', 0], scale: ['x', 1], shear: ['x', 0] }
-    const colors = { rotate: '#ff9f6b', translate: '#6bd0ff', scale: '#9ee86b', shear: '#d79fff' }
-    const labels = { rotate: t("旋转"), translate: t("平移 X"), scale: t("缩放 X"), shear: t("剪切 X") }
-    const list = []
-    for (const t of ['rotate', 'translate', 'scale', 'shear']) {
-      const keys = tracks[t]
-      if (!keys || !keys.length) continue
-      const [prop, def] = defs[t]
-      let mn = Infinity, mx = -Infinity
-      for (const k of keys) {
-        const v = k[prop] == null ? def : k[prop]
-        mn = Math.min(mn, v); mx = Math.max(mx, v)
-      }
-      if (!Number.isFinite(mn)) { mn = def; mx = def }
-      if (mx - mn < 1e-4) { mn -= 1; mx += 1 }
-      const pad = (mx - mn) * 0.18
-      list.push({ track: t, prop, def, keys, color: colors[t], label: labels[t], min: mn - pad, max: mx + pad })
+  drawGraph(ctx) {
+    const s=this.state
+    const focus=s.sel.keys[0]
+    const scope=this.keyframeScope
+    const rows=s.timelineRows({allBones:true})
+    const channels=curveChannels(rows)
+    const primary=channels.filter(c=>focus ? c.row.name===focus.name && c.row.kind===focus.group && c.row.track===focus.track
+      : scope && c.row.name===scope.name && c.row.kind===scope.kind)
+    const order=primary.length ? [...primary,...channels.filter(c=>!primary.includes(c))] : channels
+    const signature=JSON.stringify([s.animName,scope,focus?.group,focus?.name,focus?.track])
+    if (this.graphSignature!==signature) {
+      this.channelScroll=0
+      if (!primary.some(c=>c.id===this.activeChannel)) this.activeChannel=null
+      this.graphSignature=signature
     }
-    this.graph = { list, area, boneName }
-
-    // 背景与图例
-    ctx.save()
-    ctx.fillStyle = '#1b2231'
-    ctx.fillRect(0, RULER_H, LABEL_W, this.h - RULER_H)
-    ctx.fillStyle = '#edf0f8'
-    ctx.font = '12px "Segoe UI", sans-serif'
-    ctx.fillText(boneName ? t("曲线：{value}", { value: boneName }) : t("曲线"), 10, RULER_H + 20)
-    ctx.font = '10.5px "Segoe UI", sans-serif'
-    ctx.fillStyle = '#99a8c0'
-    ctx.fillText(t("拖动关键帧改值/时间，右键改缓动"), 10, RULER_H + 36)
-    if (!list.length) {
-      ctx.fillStyle = '#99a8c0'
-      ctx.fillText(t("（这根骨骼在当前动画里还没有曲线）"), LABEL_W + 20, RULER_H + 40)
-      ctx.restore()
-      return
-    }
-    ctx.fillStyle = 'rgba(0,0,0,.18)'
-    ctx.fillRect(area.x, area.y, area.w, area.h)
-    // 网格与 0 轴
-    ctx.strokeStyle = 'rgba(255,255,255,.06)'
-    ctx.beginPath()
-    for (let i = 0; i <= 4; i++) {
-      const y = area.y + (area.h * i) / 4
-      ctx.moveTo(area.x, y); ctx.lineTo(area.x + area.w, y)
-    }
-    ctx.stroke()
-
-    for (const tr of list) {
-      const toY = (v) => area.y + area.h - ((v - tr.min) / (tr.max - tr.min)) * area.h
-      // 曲线
-      ctx.strokeStyle = tr.color
-      ctx.lineWidth = 1.6
-      ctx.beginPath()
-      const stepPx = 3
-      let first = true
-      for (let x = area.x; x <= area.x + area.w; x += stepPx) {
-        const t = this.x2t(x)
-        const v = sampleMulti(tr.keys, t, [tr.prop], [tr.def])[0]
-        const y = toY(v)
-        if (first) { ctx.moveTo(x, y); first = false } else ctx.lineTo(x, y)
-      }
-      ctx.stroke()
-      // 关键帧
-      for (const k of tr.keys) {
-        const x = this.t2x(k.time || 0)
-        if (x < area.x - 6 || x > area.x + area.w + 6) continue
-        const v = k[tr.prop] == null ? tr.def : k[tr.prop]
-        const y = toY(v)
-        const sel = s.sel.keys.some((sk) => sk.group === 'bone' && sk.name === boneName && sk.track === tr.track && Math.abs(sk.time - (k.time || 0)) < 1e-4)
-        ctx.beginPath()
-        ctx.arc(x, y, sel ? 5 : 3.5, 0, Math.PI * 2)
-        ctx.fillStyle = sel ? '#ffd38d' : tr.color
-        ctx.fill()
-        ctx.strokeStyle = 'rgba(0,0,0,.6)'
-        ctx.lineWidth = 1
-        ctx.stroke()
-        // 数值
-        if (sel) {
-          ctx.fillStyle = '#ffd38d'
-          ctx.font = '10px "Consolas", monospace'
-          ctx.fillText(String(Math.round(v * 100) / 100), x + 7, y - 6)
-        }
-      }
-      // 图例
-      ctx.fillStyle = tr.color
-      ctx.fillRect(10, RULER_H + 48 + list.indexOf(tr) * 18, 8, 8)
-      ctx.fillStyle = '#edf0f8'
-      ctx.font = '10.5px "Segoe UI", sans-serif'
-      ctx.fillText(tr.label, 24, RULER_H + 56 + list.indexOf(tr) * 18)
-      ctx.fillStyle = '#99a8c0'
-      ctx.fillText(`${fmt(tr.min)} ~ ${fmt(tr.max)}`, 24, RULER_H + 68 + list.indexOf(tr) * 18)
-    }
-    ctx.restore()
-    void dur
+    const area={x:LABEL_W,y:RULER_H+14,w:this.w-LABEL_W,h:this.h-RULER_H-26}
+    plotCurve(this,ctx,area,order)
   }
 
-  graphHit(px, py) {
-    if (!this.graph) return null
-    const { list, area, boneName } = this.graph
-    for (const tr of list) {
-      const toY = (v) => area.y + area.h - ((v - tr.min) / (tr.max - tr.min)) * area.h
-      for (const k of tr.keys) {
-        const x = this.t2x(k.time || 0)
-        const v = k[tr.prop] == null ? tr.def : k[tr.prop]
-        const y = toY(v)
-        if (Math.hypot(px - x, py - y) <= 8) return { tr, key: k, boneName }
-      }
-    }
-    return null
+  graphHit(px,py) {
+    const g=this.graph
+    if (!g) return null
+    return [...g.dots,...g.handles].find(h=>Math.hypot(px-h.x,py-h.y)<=7) || null
   }
 
   // ---------------------------------------------------------------- 命中
@@ -448,6 +470,7 @@ export class Timeline {
   }
 
   onDown(e) {
+    if (e.button!=null && e.button!==0) return
     const p = this.local(e)
     const s = this.state
     if (p.y < RULER_H) {
@@ -456,20 +479,37 @@ export class Timeline {
       this.draw()
       return
     }
-    if (this.mode === 'graph' && p.x > LABEL_W && p.y > RULER_H) {
-      const hit = this.graphHit(p.x, p.y)
-      if (hit) {
-        const ref = { group: 'bone', name: hit.boneName, track: hit.tr.track, time: hit.key.time || 0 }
-        s.sel.keys = [ref]
-        s.setTime(hit.key.time || 0)
-        s.beginEdit("调整曲线关键帧")
-        this.drag = { type: 'gkey', hit, snapshot: true, startT: this.x2t(p.x), startY: p.y, startV: hit.key[hit.tr.prop] == null ? hit.tr.def : hit.key[hit.tr.prop] }
-        s.emit('sel')
-        this.draw()
-      } else {
-        this.drag = { type: 'scrub' }
-        s.setTime(clamp(this.snapTime(this.x2t(p.x), e), 0, Math.max(s.duration(), 0)))
+    if (this.mode === 'graph') {
+      const g=this.graph
+      if (!g) return
+      if (p.x<LABEL_W) {
+        const tr=g.list[Math.floor((p.y-61)/21)]
+        if (tr) {
+          this.activeChannel=tr.id
+          this.draw()
+        }
+        return
       }
+      const hit=this.graphHit(p.x,p.y)
+      if (!hit) {
+        this.drag={type:'scrub'}
+        s.setTime(clamp(this.snapTime(this.x2t(p.x),e),0,s.duration()))
+        return
+      }
+      const {tr,key}=hit
+      const bounds={min:g.min,max:g.max}
+      this.activeChannel=tr.id
+      if (hit.which!=null) {
+        this.drag={type:'handle',hit,bounds}
+      } else {
+        s.sel.keys=[keyRef(tr.row,key)]
+        s.setTime(key.time || 0)
+        const pos=tr.keys.indexOf(key)
+        this.drag={type:'gkey',hit,bounds,startT:key.time || 0,startX:p.x,startY:p.y,startV:tr.read(key),
+          prev:tr.keys[pos-1],next:tr.keys[pos+1]}
+        s.emit('sel')
+      }
+      this.draw()
       return
     }
     if (p.x < LABEL_W) {
@@ -484,18 +524,22 @@ export class Timeline {
     }
     const hit = this.hitKey(p.x, p.y)
     if (hit) {
-      const ref = { group: groupOf(hit.row), name: hit.row.name, track: hit.row.track, time: hit.key.time || 0 }
-      const exists = s.sel.keys.some((k) => k.group === ref.group && k.name === ref.name && k.track === ref.track && Math.abs(k.time - ref.time) < 1e-4)
+      const ref = keyRef(hit.row,hit.key)
+      const exists = s.sel.keys.some((k) => sameKey(k,ref))
       if (e.shiftKey || e.ctrlKey) {
-        if (exists) s.sel.keys = s.sel.keys.filter((k) => !(k.group === ref.group && k.name === ref.name && k.track === ref.track && Math.abs(k.time - ref.time) < 1e-4))
+        if (exists) s.sel.keys = s.sel.keys.filter((k) => !(sameKey(k,ref)))
         else s.sel.keys = [...s.sel.keys, ref]
       } else if (!exists) {
         s.sel.keys = [ref]
       }
       s.setTime(hit.key.time || 0)
-      this.drag = { type: 'key', refs: s.sel.keys.slice(), startT: this.x2t(p.x), moved: false }
+      this.drag = { type: 'key', refs: s.sel.keys.slice(), startT: this.x2t(p.x), anchor:ref.time, moved: false }
       s.emit('sel')
       this.draw()
+      return
+    }
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      this.drag={type:'box',x:p.x,y:p.y,x2:p.x,y2:p.y,initial:e.ctrlKey||e.metaKey ? s.sel.keys.slice() : []}
       return
     }
     // 空白：拖动播放头
@@ -514,17 +558,48 @@ export class Timeline {
       this.draw()
       return
     }
-    if (d && d.type === 'gkey') {
-      const { tr, key, boneName } = d.hit
-      const area = this.graph.area
-      const dt = this.x2t(p.x) - d.startT
-      if (Math.abs(dt) > 1e-4) key.time = Math.max(0, this.snapTime((key.time || 0) + dt, e))
-      d.startT = this.x2t(p.x)
-      const dv = ((d.startY - p.y) / area.h) * (tr.max - tr.min)
-      const v = round4(d.startV + dv * 0.999)
-      key[tr.prop] = v
-      const anim = s.doc.animations[s.animName]
-      if (anim && anim.bones[boneName] && anim.bones[boneName][tr.track]) anim.bones[boneName][tr.track].sort((a, b) => (a.time || 0) - (b.time || 0))
+    if (d?.type==='box') {
+      d.x2=Math.max(LABEL_W,p.x)
+      d.y2=Math.max(RULER_H,p.y)
+      const refs=d.initial.slice()
+      this.rows.forEach((r,i)=>{
+        const y=this.rowY(i)+ROW_H/2
+        if (y<Math.min(d.y,d.y2) || y>Math.max(d.y,d.y2)) return
+        for (const k of r.keys || []) {
+          const x=this.t2x(k.time || 0)
+          if (x<Math.min(d.x,d.x2) || x>Math.max(d.x,d.x2)) continue
+          const ref=keyRef(r,k)
+          if (!d.initial.some(a=>sameKey(a,ref))) refs.push(ref)
+        }
+      })
+      s.sel.keys=refs
+      s.emit('sel')
+      this.draw()
+      return
+    }
+    if (d && (d.type==='gkey' || d.type==='handle')) {
+      const {tr,key,which,next}=d.hit
+      const {area}=this.graph
+      const {min,max}=d.bounds
+      if (!d.snapshot) { s.beginEdit("调整曲线关键帧"); d.snapshot=true }
+      if (d.type==='handle') {
+        setHandle(tr,key,next,which,this.x2t(p.x),round4(max-(p.y-area.y)/area.h*(max-min)))
+      } else {
+        const at=Math.abs(p.x-d.startX)>1 ? this.snapTime(d.startT+(p.x-d.startX)/this.pxPerSec,e) : d.startT
+        const time=clamp(round4(at),d.prev?(d.prev.time||0)+1e-4:0,d.next?d.next.time-1e-4:Infinity)
+        const value=round4(d.startV+(d.startY-p.y)/area.h*(max-min))
+        const dt=time-(key.time||0),before=tr.read(key)
+        tr.write(key,value)
+        const dv=tr.read(key)-before
+        for (const [k,i] of [[key,0],[d.prev,2]]) k?.curveAbsolute?.forEach((h,c)=>{
+          if (!h) return
+          h[i]+=dt
+          if (c===tr.channel) h[i+1]+=dv
+        })
+        key.time=time
+        s.sel.keys=[keyRef(tr.row,key)]
+      }
+      s.skel.dynamics=null
       s.applyPose()
       s.emit('keys')
       this.draw()
@@ -532,45 +607,67 @@ export class Timeline {
     }
     if (d && d.type === 'key') {
       const dt = this.x2t(p.x) - d.startT
-      if (Math.abs(dt) > 1e-4) d.moved = true
-      const anim = s.doc.animations[s.animName]
-      if (!anim) return
+      if (!s.doc.animations[s.animName] || !d.refs.length) return
       if (!d.snapshot) {
+        if (Math.abs(dt)<1e-5) return
+        // Resolve references only once. Looking up the old time after moving a
+        // key loses the drag target, or starts moving an unrelated key.
+        d.items=[]
+        d.tracks=new Map()
+        for (const ref of d.refs) {
+          const keys=s.trackKeys(ref)
+          const key=keys?.find(k=>Math.abs((k.time||0)-ref.time)<1e-5)
+          if (!key) continue
+          d.items.push({ref,key,start:key.time||0})
+          if (!d.tracks.has(keys)) d.tracks.set(keys,keys.map(k=>({key:k,start:k.time||0,handles:k.curveAbsolute?.map(h=>h?.slice())})))
+        }
+        if (!d.items.length) return
+        d.earliest=Math.min(...d.items.map(i=>i.start))
         s.beginEdit("移动关键帧")
         d.snapshot = true
       }
-      for (const ref of d.refs) {
-        const keys = keysFor(anim, ref, s)
-        const k = keys.find((x) => Math.abs((x.time || 0) - ref.time) < 1e-4)
-        if (!k) continue
-        k.time = Math.max(0, this.snapTime(ref.time + dt, e))
+      const delta=Math.max(-d.earliest,this.snapTime(d.anchor+dt,e)-d.anchor)
+      for (const {ref,key,start} of d.items) {
+        ref.time=key.time=Math.round((start+delta)*1e7)/1e7
       }
-      for (const ref of d.refs) {
-        const keys = keysFor(anim, ref, s)
+      for (const [keys,points] of d.tracks) {
+        for (const [i,{key,start,handles}] of points.entries()) {
+          if (!handles) continue
+          const next=points[i+1]
+          const shift=(key.time||0)-start
+          const endShift=next ? (next.key.time||0)-next.start : shift
+          key.curveAbsolute=handles.map(h=>h && [h[0]+shift,h[1],h[2]+endShift,h[3]])
+        }
         keys.sort((a, b) => (a.time || 0) - (b.time || 0))
       }
+      d.moved=true
+      s.skel.dynamics=null
       s.applyPose()
       s.emit('keys')
       this.draw()
       return
     }
     // hover 光标
-    const hit = this.hitKey(p.x, p.y)
+    const hit = this.mode==='graph'?this.graphHit(p.x,p.y):this.hitKey(p.x, p.y)
     this.canvas.style.cursor = p.x < LABEL_W ? 'default' : hit ? 'ew-resize' : p.y < RULER_H ? 'col-resize' : 'text'
   }
 
   onUp() {
+    if (!this.drag) return
     if (this.drag && this.drag.snapshot) this.state.endEdit()
     this.drag = null
+    this.draw()
   }
 
   onWheel(e) {
     e.preventDefault()
     const p = this.local(e)
-    if (e.ctrlKey || e.metaKey) {
+    if (this.mode==='graph' && p.x<LABEL_W && this.graph) {
+      this.channelScroll=(this.channelScroll||0)+Math.sign(e.deltaY)
+    } else if (e.ctrlKey || e.metaKey) {
       const tAt = this.x2t(p.x)
       const f = e.deltaY < 0 ? 1.15 : 1 / 1.15
-      this.pxPerSec = clamp(this.pxPerSec * f, 20, 4000)
+      this.pxPerSec = clamp(this.pxPerSec * f, Math.min(20, this.fitDurationScale()), 4000)
       this.scrollT = Math.max(0, tAt - (p.x - LABEL_W) / this.pxPerSec)
     } else if (e.shiftKey) {
       this.scrollT = Math.max(0, this.scrollT - e.deltaY / this.pxPerSec)
@@ -587,6 +684,7 @@ export class Timeline {
   }
 
   onDblClick(e) {
+    if (this.mode==='graph') return
     const p = this.local(e)
     const idx = this.rowAt(p.y)
     const r = this.rows[idx]
@@ -595,8 +693,7 @@ export class Timeline {
     const t = this.snapTime(this.x2t(p.x), e)
     if (r.kind === 'bone' && r.name) {
       s.beginEdit("插入关键帧")
-      s.keyBoneField(r.name, trackToField(r.track), t)
-      s.keyBoneField(r.name, trackToField(r.track) === 'x' ? 'y' : r.track === 'rotate' ? 'rotation' : trackToField(r.track), t)
+      for (const prop of fieldsForTrack(r.track)) s.keyBoneField(r.name,prop,t)
       s.endEdit()
       s.applyPose()
       s.emit('keys')
@@ -618,14 +715,15 @@ export class Timeline {
   onContext(e) {
     const p = this.local(e)
     const s = this.state
-    const hit = this.hitKey(p.x, p.y)
+    const hit = this.mode==='graph'?this.graphHit(p.x,p.y):this.hitKey(p.x,p.y)
     const items = []
     items.push({ label: t("全选关键帧"), shortcut: 'Ctrl+A', action: () => { const n = s.selectAllKeys(); this.draw(); s.emit('toast', { text: t("已选中 {count} 个关键帧", { count: n }) }) } })
     items.push({ label: t("复制关键帧"), shortcut: 'Ctrl+C', action: () => { const n = s.copyKeys(); s.emit('toast', { text: n ? t("已复制 {count} 个关键帧", { count: n }) : t("没有选中关键帧"), type: n ? 'ok' : 'err' }) } })
     items.push({ label: t("粘贴到 {position}", { position: this.formatPosition(s.time) }), shortcut: 'Ctrl+V', action: () => { const n = s.pasteKeys(s.time); if (n) this.draw(); s.emit('toast', { text: n ? t("已粘贴 {count} 个关键帧", { count: n }) : t("剪贴板为空"), type: n ? 'ok' : 'err' }) } })
     items.push({ sep: true })
     if (hit) {
-      if (!s.sel.keys.length) s.sel.keys = [{ group: groupOf(hit.row), name: hit.row.name, track: hit.row.track, time: hit.key.time || 0 }]
+      const ref=keyRef(hit.row||hit.tr.row,hit.key)
+      if (!s.sel.keys.some(k=>sameKey(k,ref))) s.sel.keys=[ref]
       items.push({ label: t("删除关键帧"), danger: true, action: () => s.deleteSelectedKeys() })
       items.push({ sep: true })
       for (const [label, curve] of [[t("线性"), null], [t("阶梯"), 'stepped'], [t("缓入缓出"), [0.25, 0, 0.75, 1]], [t("缓入"), [0.42, 0, 1, 1]], [t("缓出"), [0, 0, 0.58, 1]]]) {
@@ -633,11 +731,11 @@ export class Timeline {
           label: t("曲线：") + label,
           action: () => {
             s.beginEdit("修改曲线")
-            const anim = s.doc.animations[s.animName]
             for (const ref of s.sel.keys) {
-              const keys = keysFor(anim, ref, s)
+              const keys = s.trackKeys(ref) || []
               const k = keys.find((x) => Math.abs((x.time || 0) - ref.time) < 1e-4)
               if (!k) continue
+              delete k.curveAbsolute
               if (curve == null) delete k.curve
               else k.curve = curve
             }
@@ -653,36 +751,20 @@ export class Timeline {
       if (r && r.kind === 'bone') {
         items.push({ label: t("在 {position} 打帧", { position: this.formatPosition(this.snapTime(this.x2t(p.x), e)) }), action: () => { s.setTime(this.snapTime(this.x2t(p.x), e)); s.keySelection(s.time) } })
       }
-      items.push({ label: t("时间轴适配"), action: () => { this.scrollT = 0; this.pxPerSec = Math.max(60, (this.w - LABEL_W) / Math.max(0.5, s.duration() || 1)); this.draw() } })
+      items.push({ label: t("时间轴适配"), action: () => this.fitDuration() })
     }
     this.onMenu(items, e.clientX, e.clientY)
   }
 }
 
-function groupOf(row) {
-  if (row.kind === 'bone') return 'bone'
-  if (row.kind === 'slot') return 'slot'
-  if (row.kind === 'deform') return 'deform'
-  if (row.kind === 'drawOrder') return 'drawOrder'
-  if (row.kind === 'events') return 'events'
-  return 'other'
+function matchesObject(row, scope) {
+  return scope && row.name === scope.name &&
+    (row.kind === scope.kind || row.kind === scope.kind + 'Head' || (scope.kind === 'slot' && row.kind === 'deform'))
 }
 
-function keysFor(anim, ref, state) {
-  if (ref.group === 'bone') return ((anim.bones || {})[ref.name] || {})[ref.track] || []
-  if (ref.group === 'slot') return ((anim.slots || {})[ref.name] || {})[ref.track] || []
-  if (ref.group === 'deform') {
-    for (const skin of Object.values(anim.deform || {})) {
-      if (skin[ref.name] && skin[ref.name][ref.track]) return skin[ref.name][ref.track]
-    }
-  }
-  if (ref.group === 'drawOrder') return anim.drawOrder || []
-  if (ref.group === 'events') return anim.events || []
-  return []
-}
-
-function trackToField(track) {
-  return { rotate: 'rotation', translate: 'x', scale: 'scaleX', shear: 'shearX' }[track] || 'rotation'
+function fieldsForTrack(track) {
+  return {rotate:['rotation'],translate:['x','y'],scale:['scaleX','scaleY'],shear:['shearX','shearY'],
+    translatex:['x'],translatey:['y'],scalex:['scaleX'],scaley:['scaleY'],shearx:['shearX'],sheary:['shearY']}[track] || []
 }
 
 function fmt(t) { return formatDecimal(Math.round(t * 1000) / 1000) }

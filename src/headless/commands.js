@@ -1,6 +1,7 @@
 // 萤火 — 页面内命令注册表（阶段 2）：写命令 / dry-run / diff / txn
 // 每个命令：{ write, schema, run(state, args) }
-import { cloneDoc, serializeDoc, docStats } from '../core/spine.js'
+import { cloneDoc, serializeDoc, docStats, spineExportReport } from '../core/spine.js'
+import { validateDoc } from '../core/validate.js'
 import { decodeMesh, encodeMesh, limitInfluences, splitVertices, setVertexLock } from '../core/mesh.js'
 import { beginStroke, endStroke, stampPath, usedBounds, sessionSummary } from '../core/sliceedit.js'
 import { localWrite, markProjectSaved, saveProject } from '../editor/io.js'
@@ -11,28 +12,48 @@ export function snapshotDoc(state) {
 }
 
 export function diffDoc(before, after) {
-  const out = { added: [], removed: [], changed: [] }
-  const walk = (a, b, p, depth) => {
-    if (depth > 4) return
-    if (a === b) return
-    if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) {
-      if (a !== b) out.changed.push({ path: p, before: a, after: b })
-      return
+  const counts = { added: 0, removed: 0, changed: 0 }
+  const out = { added: [], removed: [], changed: [], counts, truncated: false }
+  const path = []
+  const record = (kind, a, b, key) => {
+    if (++counts[kind] > 50) { out.truncated = true; return }
+    const item = { path: path.join('.'), segments: [...path] }
+    if (kind === 'changed') Object.assign(item, { before: a, after: b })
+    if (path[0] === 'animations' && path.length > 1) {
+      item.animation = path[1]
+      if (path[2] === 'bones' || path[2] === 'slots') {
+        item[path[2] === 'bones' ? 'bone' : 'slot'] = path[3]
+        item.track = path[4]
+      }
+      if (key && typeof key === 'object') item.keyTime = key.time ?? 0
     }
-    const keys = new Set([...Object.keys(a || {}), ...Object.keys(b || {})])
-    for (const k of keys) {
-      const av = a ? a[k] : undefined
-      const bv = b ? b[k] : undefined
-      const np = p ? p + '.' + k : k
-      if (av === undefined) out.added.push({ path: np })
-      else if (bv === undefined) out.removed.push({ path: np })
-      else if (typeof av === 'object' && typeof bv === 'object' && av && bv) walk(av, bv, np, depth + 1)
-      else if (av !== bv) out.changed.push({ path: np, before: av, after: bv })
+    out[kind].push(item)
+  }
+  // Walk through timeline arrays and individual key values. Only the preview is bounded.
+  const walk = (a, b, key) => {
+    if (a === b) return
+    if (a === undefined) return record('added', a, b, key)
+    if (b === undefined) return record('removed', a, b, key)
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) {
+      return record('changed', a, b, key)
+    }
+    if (Array.isArray(a)) {
+      for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        if (a[i] === b[i]) continue
+        path.push(i)
+        walk(a[i], b[i], key ?? b[i] ?? a[i])
+        path.pop()
+      }
+    } else {
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        path.push(k)
+        walk(Object.hasOwn(a, k) ? a[k] : undefined, Object.hasOwn(b, k) ? b[k] : undefined, key)
+        path.pop()
+      }
     }
   }
-  walk(before, after, '', 0)
-  const cap = (arr, n = 50) => arr.slice(0, n)
-  return { added: cap(out.added), removed: cap(out.removed), changed: cap(out.changed), counts: { added: out.added.length, removed: out.removed.length, changed: out.changed.length } }
+  walk(before, after)
+  return out
 }
 
 export function makeCommands(state, context = {}) {
@@ -175,37 +196,33 @@ export function makeCommands(state, context = {}) {
       write: true,
       schema: { anim: 'string?', bone: 'string', track: 'string', time: 'number', value: 'number?' },
       run: (a) => {
-        if (a.anim) state.setAnim(a.anim)
-        const b = state.doc.bones.find((x) => x.name === a.bone)
-        if (!b) throw Object.assign(new Error('bone not found: ' + a.bone), { code: 'NOT_FOUND' })
-        const alias = { translate: 'y', transpose: 'y', rotate: 'rotation', scale: 'scaleXY', scaling: 'scaleXY' }
-        const track = alias[a.track] || a.track
-        state.beginEdit('打关键帧')
-        try {
-          if (track === 'scaleXY') {
-            const v = a.value == null ? 1 : a.value
-            state.setBonePose(a.bone, 'scaleX', v, { time: a.time })
-            state.setBonePose(a.bone, 'scaleY', v, { time: a.time })
-          } else if (a.value != null) state.setBonePose(a.bone, track, a.value, { time: a.time })
-          else state.keyBoneField(a.bone, track, a.time)
-        } finally { state.endEdit() }
-        const anim = state.doc.animations[state.animName]
-        const fieldToTrack = { rotation: 'rotate', x: 'translate', y: 'translate', scaleX: 'scale', scaleY: 'scale', scaleXY: 'scale', shear: 'shear' }
-        const trackName = fieldToTrack[track] || track
-        const keys = anim && anim.bones && anim.bones[a.bone] && anim.bones[a.bone][trackName]
-        return { anim: state.animName, bone: a.bone, track: trackName, keys: (keys || []).length }
+        const name = a.anim || state.animName
+        if (!name || !Object.hasOwn(state.doc.animations, name)) throw Object.assign(new Error('没有该动画: ' + name), { code: 'NOT_FOUND' })
+        if (!state.skel.boneByName.has(a.bone)) throw Object.assign(new Error('没有该骨骼: ' + a.bone), { code: 'NOT_FOUND' })
+        const aliases = { translate: 'y', transpose: 'y', translatex: 'x', translatey: 'y', rotate: 'rotation', scale: 'scaleXY', scaling: 'scaleXY', scalex: 'scaleX', scaley: 'scaleY', shear: 'shearY', shearx: 'shearX', sheary: 'shearY' }
+        const track = aliases[String(a.track).toLowerCase()] || a.track
+        const fields = { rotation: 'rotate', x: 'translate', y: 'translate', scaleX: 'scale', scaleY: 'scale', scaleXY: 'scale', shearX: 'shear', shearY: 'shear' }
+        if (!Object.hasOwn(fields, track) || !Number.isFinite(a.time) || a.time < 0 || (a.value != null && !Number.isFinite(a.value))) {
+          throw Object.assign(new Error('关键帧轨道、时间或数值无效'), { code: 'INVALID_ARGUMENT' })
+        }
+        if (a.anim && a.anim !== state.animName) state.setAnim(a.anim)
+        runEdit('打关键帧', () => {
+          for (const field of track === 'scaleXY' ? ['scaleX', 'scaleY'] : [track]) {
+            if (a.value != null) state.setBonePose(a.bone, field, a.value, { time: a.time, key: true })
+            else state.keyBoneField(a.bone, field, a.time)
+          }
+        })
+        const tracks = state.doc.animations[name].bones[a.bone]
+        const base = fields[track]
+        const axis = track === 'scaleXY' ? 'x' : track.slice(-1).toLowerCase()
+        const trackName = Object.keys(tracks).find(k => k.toLowerCase() === base + axis) || base
+        return { anim: name, bone: a.bone, track: trackName, keys: tracks[trackName].length }
       },
     },
     'doc.validate': {
       write: false,
-      schema: {},
-      run: () => {
-        const errors = []
-        const bones = new Set(state.doc.bones.map((b) => b.name))
-        for (const s of state.doc.slots) if (!bones.has(s.bone)) errors.push({ code: 'SLOT_BONE_MISSING', slot: s.name, bone: s.bone })
-        for (const a of state.doc.animations ? Object.keys(state.doc.animations) : []) void a
-        return { ok: errors.length === 0, errors }
-      },
+      schema: { version: 'string?' },
+      run: (a = {}) => validateDoc(state.doc, { assets: state.assets, version: a.version }),
     },
     'scene.query': {
       write: false,
@@ -273,8 +290,11 @@ export function makeCommands(state, context = {}) {
     'redo': { write: true, schema: {}, run: () => { state.redo(); return { redone: true } } },
     'export.spine': {
       write: false,
-      schema: {},
-      run: () => ({ text: JSON.stringify(serializeDoc(state.doc), null, 1), bytes: JSON.stringify(serializeDoc(state.doc)).length }),
+      schema: { version: 'string?' },
+      run: ({ version = '3.8.75' } = {}) => {
+        const text = JSON.stringify(serializeDoc(state.doc, { version }), null, 1)
+        return { text, bytes: new TextEncoder().encode(text).length, report: spineExportReport(state.doc, version) }
+      },
     },
     'project.exportPackage': {
       write: false,
@@ -285,7 +305,7 @@ export function makeCommands(state, context = {}) {
         const res = await exportSpine(state, a.version || '3.8.75', {
           download: false, pack: a.pack, maxSize: a.maxSize, rotate: a.rotate, padding: a.padding, filter: a.filter,
         })
-        return { name: res.name, bytes: res.bytes, fileNames: res.fileNames, pages: res.pages, packed: res.packed, zipBase64: bytesToBase64(res.data) }
+        return { name: res.name, bytes: res.bytes, fileNames: res.fileNames, pages: res.pages, packed: res.packed, report: res.report, zipBase64: bytesToBase64(res.data) }
       },
     },
     'project.exportDst': {
@@ -302,42 +322,76 @@ export function makeCommands(state, context = {}) {
       write: true,
       schema: { slot: 'string', attachment: 'string?', max: 'number?' },
       run: (a) => {
-        const { att, slot } = findMeshAtt(a.slot, a.attachment)
-        const m = decodeMesh(att)
-        if (!m.weighted) throw Object.assign(new Error('附件不是加权网格'), { code: 'NOT_WEIGHTED' })
-        const r = limitInfluences(m, a.max == null ? 4 : a.max)
-        encodeMesh(att, m)
-        state.rebuild()
-        return { slot, attachment: slot.attachment, changed: r.changed, maxUsed: r.maxUsed }
+        const target = meshTarget(state, a)
+        const mesh = decodeMesh(target.att)
+        if (!mesh.weighted) throw Object.assign(new Error('附件不是加权网格'), { code: 'NOT_WEIGHTED' })
+        const max = a.max ?? 4
+        if (!Number.isSafeInteger(max) || max < 1) throw Object.assign(new Error('影响数必须是正整数'), { code: 'INVALID_ARGUMENT' })
+        const indices = new Map(mesh.verts.flatMap(v => v.infl).map((f, i) => [f, i]))
+        const result = limitInfluences(mesh, max)
+        return runEdit('限制顶点影响数', () => {
+          const remap = mesh.verts.flatMap(v => retainedInfluences(v, f => indices.get(f)))
+          remapDeform(state, target, remap)
+          encodeMesh(target.att, mesh)
+          state.rebuild()
+          return { ...target.info, ...result }
+        })
       },
     },
     'mesh.splitVertices': {
       write: true,
       schema: { slot: 'string', attachment: 'string?' },
       run: (a) => {
-        const { att, slot } = findMeshAtt(a.slot, a.attachment)
-        const m = decodeMesh(att)
-        const r = splitVertices(att, m)
-        encodeMesh(att, r.mesh)
-        // 拆分后旧锁索引失效，清空
-        delete att.locks
-        state.rebuild()
-        return { slot, attachment: slot.attachment, vertices: r.vertices, split: r.split }
+        const target = meshTarget(state, a)
+        const { att } = target
+        const mesh = decodeMesh(att)
+        const source = [...(att.triangles || [])]
+        if (!source.length || source.length % 3 || source.some(i => !Number.isInteger(i) || !mesh.verts[i])) {
+          throw Object.assign(new Error('三角形索引无效'), { code: 'INVALID_ARGUMENT' })
+        }
+        return runEdit('拆分共享顶点', () => {
+          const seen = new Set(source)
+          mesh.verts.forEach((_, i) => { if (!seen.has(i)) source.push(i) })
+          const result = splitVertices(att, mesh)
+          // Keep the original vertices first so hull and edge indices remain valid.
+          const order = new Array(mesh.verts.length)
+          source.forEach((v, i) => { if (order[v] == null) order[v] = i; else order.push(i) })
+          const inverse = []
+          order.forEach((old, i) => { inverse[old] = i })
+          att.triangles = att.triangles.map(i => inverse[i])
+          att.uvs = order.flatMap(i => att.uvs.slice(2 * i, 2 * i + 2))
+          result.mesh.verts = order.map(i => result.mesh.verts[i])
+          const locks = new Set(att.locks)
+          if (locks.size) att.locks = order.flatMap((old, i) => locks.has(source[old]) ? [i] : [])
+          let index = 0
+          const offsets = mesh.verts.map(v => v.infl ? retainedInfluences(v, () => index++) : [index++])
+          remapDeform(state, target, order.flatMap(old => offsets[source[old]]))
+          encodeMesh(att, result.mesh)
+          state.rebuild()
+          return { ...target.info, vertices: result.vertices, split: result.split }
+        })
       },
     },
     'mesh.lock': {
       write: true,
       schema: { slot: 'string', attachment: 'string?', indexes: 'number[]', locked: 'boolean?' },
       run: (a) => {
-        const { att, slot } = findMeshAtt(a.slot, a.attachment)
-        const locks = setVertexLock(att, a.indexes, a.locked !== false)
-        return { slot, attachment: slot.attachment, locks }
+        const { att, info } = meshTarget(state, a)
+        if (!Array.isArray(a.indexes) || a.indexes.some(i => !Number.isInteger(i) || i < 0 || i >= att.uvs.length / 2)) {
+          throw Object.assign(new Error('顶点索引越界'), { code: 'INVALID_ARGUMENT' })
+        }
+        return runEdit('锁定顶点', () => ({ ...info, locks: setVertexLock(att, a.indexes, a.locked !== false) }))
       },
     },
     'anim.select': {
       write: true,
       schema: { name: 'string', time: 'number?' },
-      run: (a) => { state.setAnim(a.name); if (a.time != null) state.time = a.time; return { anim: a.name, time: state.time } },
+      run: (a) => {
+        if (!Object.hasOwn(state.doc.animations, a.name)) throw Object.assign(new Error('没有该动画: ' + a.name), { code: 'NOT_FOUND' })
+        state.setAnim(a.name)
+        if (a.time != null) state.setTime(a.time)
+        return { anim: a.name, time: state.time }
+      },
     },
     'image.slime': {
       write: true,
@@ -376,15 +430,47 @@ export function makeCommands(state, context = {}) {
   return cmds
 }
 
-function findMeshAtt(slotName, attName) {
-  const slot = (state.doc.slots || []).find((s) => s.name === slotName)
-  if (!slot) throw Object.assign(new Error('没有该插槽: ' + slotName), { code: 'NO_SLOT' })
-  const skin = (state.doc.skins || []).find((s) => s.name === 'default') || (state.doc.skins || [])[0]
-  const map = (skin && skin.attachments && skin.attachments[slotName]) || {}
-  const name = attName || slot.attachment
-  const att = map[name]
-  if (!att || att.type !== 'mesh') throw Object.assign(new Error('插槽没有网格附件: ' + name), { code: 'NO_MESH' })
-  return { att, slot }
+function meshTarget(state, { slot, attachment }) {
+  if (!state.skel.slotByName.has(slot)) throw Object.assign(new Error('没有该插槽: ' + slot), { code: 'NO_SLOT' })
+  const target = state.attachmentTarget(slot, attachment, { geometry: true })
+  if (target?.att.type !== 'mesh') throw Object.assign(new Error('插槽没有网格附件: ' + slot), { code: 'NO_MESH' })
+  return { ...target, info: { slot, attachment: target.name, skin: target.skinName } }
+}
+
+// Match encodeMesh's removal of tiny influences and its single fallback weight.
+function retainedInfluences(vertex, key) {
+  const kept = vertex.infl.map(f => ({ index: key(f), w: f.w })).filter(f => f.w > 1e-5)
+  return kept.length ? kept.map(f => f.index) : [-1]
+}
+
+function remapDeform(state, { att, info: { slot } }, indices) {
+  const visited = new Set()
+  for (const skin of state.doc.skins) {
+    for (const [name, candidate] of Object.entries(skin.attachments?.[slot] || {})) {
+      let parent = candidate
+      const chain = new Set()
+      while (parent?.type === 'linkedmesh' && !chain.has(parent)) {
+        chain.add(parent)
+        parent = state.doc.skins.find(s => s.name === (parent.skin || 'default'))?.attachments?.[slot]?.[parent.parent]
+      }
+      if (parent !== att) continue
+      for (const anim of Object.values(state.doc.animations)) {
+        const tracks = [anim.deform?.[skin.name]?.[slot]?.[name], anim.attachments?.[skin.name]?.[slot]?.[name]?.deform]
+        for (const keys of tracks) for (const k of keys || []) {
+          if (!k.vertices || visited.has(k)) continue
+          visited.add(k)
+          const src = k.vertices, offset = k.offset || 0
+          const values = indices.flatMap(i => i < 0 ? [0, 0] : [src[i * 2 - offset] ?? 0, src[i * 2 + 1 - offset] ?? 0])
+          const start = values.findIndex(v => v !== 0)
+          let end = values.length
+          while (end && !values[end - 1]) end--
+          if (start > 0) k.offset = start
+          else delete k.offset
+          k.vertices = values.slice(Math.max(0, start), end)
+        }
+      }
+    }
+  }
 }
 
 function bytesToBase64(bytes) {

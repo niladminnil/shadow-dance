@@ -67,7 +67,7 @@ uv = (u + rx·originalWidth/pageW, v + ry·originalHeight/pageH)
 | 曲线字段 | `curve: [cx1,cy1,cx2,cy2]`（也兼容旧式 `curve/c2/c3/c4`） | 同左；双通道可为二维数组 |
 | transform 模式 | `onlyTranslation` 等（读取时统一转小写） | 同左 |
 | 皮肤 | 数组或对象（读取都兼容） | 数组 |
-| `physics` / `sequence` / `modifiers` | 无 | 有，读取时保留但不参与运算 |
+| 序列与物理 | 无 | 支持序列换图与部分物理求值，详见 [Spine 兼容说明](SPINE43-COMPATIBILITY.md)。 |
 
 ## 6. Spriter SCML 映射（Beta）
 

@@ -76,5 +76,24 @@ const c4s = Math.hypot(c4.world.a, c4.world.c)
 assert.ok(Math.abs(c4s - 1.25) < 1e-6, `mix=0.5 世界缩放应落在 1 与 2 之间，实际 ${c4s}（局部插值后父缩放 0.5 再放大）`)
 ok('transform 约束：mix 权重按线性插值')
 
-console.log(`\n${pass} / 5 通过`)
+// 6) Spine 4.1 的负平移权重让骨骼在世界坐标中沿相反方向移动。
+const skel5 = new Skeleton(mk({
+  skeleton: { spine: '4.1.24' },
+  bones: [
+    { name: 'root', x: 1, y: 2, rotation: 90 },
+    { name: 'a', parent: 'root', x: 15, y: -5 },
+    { name: 'c', parent: 'root', x: 4, y: 1 },
+  ],
+  transform: [{ bones: ['c'], target: 'a', x: 2, y: 1,
+    mixX: -0.5, mixY: -0.25, mixRotate: 0, mixScaleX: 0, mixScaleY: 0, mixShearY: 0 }],
+}))
+const c5 = skel5.boneByName.get('c')
+for (let frame = 0; frame < 2; frame++) {
+  assert.ok(Math.abs(c5.world.x - (-2.5)) < 1e-6)
+  assert.ok(Math.abs(c5.world.y - 2.75) < 1e-6)
+  skel5.updateWorldTransform()
+}
+ok('transform 约束：世界坐标的负平移权重按轴生效')
+
+console.log(`\n${pass} / 6 通过`)
 

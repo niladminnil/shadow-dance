@@ -1,12 +1,13 @@
 // 骨匠 OSSA — 视口：渲染循环、骨骼叠加层、选择与变换操作
-import { regionCorners } from '../core/skeleton.js'
 import { RAD } from '../core/math.js'
+import { boneDisplay, boneRadius, paintBone } from './bone-display.js'
 import { canvasBackgroundAppearance, normalizeCanvasBackground, THEME_CANVAS_BACKGROUND } from './canvas-background.js'
 import { createTranslator } from '../i18n/index.js'
 import { editorMessages } from '../i18n/editor.js'
 
 const t = createTranslator(editorMessages)
 const CHECKER_CELL_SIZE = 16
+const BONE_GUIDES = { dark:'rgba(183,211,235,.39)', light:'rgba(46,79,107,.52)' }
 
 export class Viewport {
   constructor(state, glCanvas, overlay) {
@@ -17,10 +18,13 @@ export class Viewport {
     this.drag = null
     this.hover = null
     this.mouse = { x: 0, y: 0, wx: 0, wy: 0 }
-    this.boneRects = []
     this._bind()
     this._resize()
     window.addEventListener('resize', () => this._resize())
+    if (typeof ResizeObserver === 'function') {
+      this.stageResize = new ResizeObserver(() => this._resize())
+      this.stageResize.observe(this.overlay.parentElement)
+    }
   }
 
   setRenderer(r) { this.renderer = r; this._resize() }
@@ -46,19 +50,29 @@ export class Viewport {
   // ---------------------------------------------------------------- 绘制
   draw() {
     const background = this.canvasBackground()
+    const { cleanPreview, showGrid, showImages } = this.state.view
     this.drawScene(background.clear, {
+      showImages: cleanPreview || showImages,
+      onion: true,
       checker: background.checker,
-      grid: this.state.view.showGrid ? background.gridColors : null,
+      grid: showGrid && !cleanPreview ? background.gridColors : null,
     })
-    this.drawOverlay()
+    if (cleanPreview !== this.previewing) {
+      this.previewing = cleanPreview
+      this.overlay.style.cursor = cleanPreview ? 'grab' : ''
+      this.overlay.style.opacity = cleanPreview ? '0' : ''
+    }
+    if (cleanPreview) this.clearOverlay()
+    else this.drawOverlay()
   }
 
-  drawScene(clearColor, { showImages = this.state.view.showImages, checker = null, grid = null } = {}) {
+  drawScene(clearColor, { showImages = this.state.view.showImages, checker = null, grid = null, onion = false } = {}) {
     const s = this.state
     if (this.renderer) {
       this.renderer.begin(s.cam, undefined, clearColor)
       if (checker) this.renderer.drawCheckerBackground(checker, CHECKER_CELL_SIZE)
       if (grid) this.drawGrid(grid)
+      if (onion && showImages && s.onion && !s.view.cleanPreview && !s.playing) this.onionPass?.()
       this.renderer.drawSkeleton(s.skel, s.assets, {
         showImages,
         meshFlipV: s.meshFlipV,
@@ -78,23 +92,36 @@ export class Viewport {
     return this.background
   }
 
+  clearOverlay() {
+    this.ctx.clearRect(0, 0, this.overlay.width / this.dpr, this.overlay.height / this.dpr)
+  }
+
   drawOverlay() {
     const ctx = this.ctx
     const s = this.state
-    const W = this.viewW, H = this.viewH
-    ctx.clearRect(0, 0, W, H)
+    this.clearOverlay()
 
     // 附件轮廓 / 网格
-    if (s.sel.slot) {
+    const editingSlot = ['deform', 'weight', 'paint'].includes(s.tool)
+    if (s.sel.slot && (editingSlot || s.sel.activeObject !== 'bone')) {
       const slot = s.skel.slotByName.get(s.sel.slot)
       if (slot) this.drawSlotHighlight(ctx, slot)
     }
     if (s.view.showMesh) this.drawMeshes(ctx)
     if (s.tool === 'deform') this.drawDeformVerts(ctx)
     if (s.tool === 'weight') this.drawWeightHeat(ctx)
-    if (s.view.showBones) this.drawBones(ctx)
-    this.drawConstraints(ctx)
-    this.drawGizmo(ctx)
+    if (s.view.showBones && s.view.boneMode!=='none') {
+      this.drawBones(ctx)
+      this.drawConstraints(ctx)
+      this.drawGizmo(ctx)
+    }
+    this.drawMaskOverlay(ctx)
+    if (this.drag?.type==='createbone' && this.drag.endW && !s.view.cleanPreview) {
+      const {startW,endW}=this.drag
+      const head=this.w2s(startW.x,startW.y),tail=this.w2s(endW.x,endW.y)
+      const length=Math.hypot(tail.x-head.x,tail.y-head.y)
+      paintBone(ctx,{head,tail,length},'selected',boneDisplay(s.view.boneDisplay))
+    }
   }
 
   drawGrid(colors) {
@@ -137,7 +164,7 @@ export class Viewport {
     ctx.lineWidth = 1
     for (const slot of s.skel.slots) {
       const att = s.skel.currentAttachment(slot)
-      if (!att || att.type !== 'mesh') continue
+      if (!att || !['mesh', 'linkedmesh'].includes(att.type)) continue
       const deform = slot.deform && slot.deform.attName === slot.attachmentName ? slot.deform.data : null
       const verts = s.skel.computeMeshVertices(slot, att, deform)
       if (!verts) continue
@@ -162,67 +189,187 @@ export class Viewport {
   }
 
   boneTip(bone) {
-    const w = bone.world
-    const ang = (w.rot + (bone.pose.shearY ? 0 : 0)) * Math.PI / 180
-    const len = bone.length * Math.abs(bone.pose.scaleX)
-    // 用局部 X 轴方向
-    const a = Math.atan2(w.c, w.a)
-    return { x: w.x + Math.cos(a) * len, y: w.y + Math.sin(a) * len, a }
+    const { x, y, a, c } = bone.world
+    return { x: x + a * bone.length, y: y + c * bone.length }
+  }
+
+  displayTip(bone) {
+    const s=this.state
+    const child=s.view.boneDisplay?.links && bone.children.length===1 && s.skel.bones[bone.children[0]]
+    return child && Math.hypot(child.world.x-bone.world.x,child.world.y-bone.world.y)>1e-3 ? child.world : this.boneTip(bone)
+  }
+
+  focusSelection({ preferSlot = this.state.sel.activeObject === 'slot' } = {}) {
+    const s = this.state
+    const slot = s.skel.slotByName.get(s.sel.slot)
+    const bone = s.skel.boneByName.get(s.sel.bone)
+    const width = this.viewW, height = this.viewH
+    if (width <= 0 || height <= 0) return false
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    const include = (x, y) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x)
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y)
+    }
+    if (slot?.bone && (preferSlot || !bone)) {
+      const attachment = s.skel.currentAttachment(slot)
+      if (attachment?.type === 'clipping') {
+        for (const point of s.maskWorldPoints(slot.name)) include(point.x, point.y)
+      } else if (attachment) {
+        const deform = slot.deform && slot.deform.attName === slot.attachmentName ? slot.deform.data : null
+        const vertices = s.skel.computeWorldVertices(slot, attachment, deform)
+        for (let i = 0; i < (vertices?.length || 0); i += 2) include(vertices[i], vertices[i + 1])
+      }
+    }
+
+    if (!Number.isFinite(minX)) {
+      const target = (preferSlot && slot?.bone) || bone || slot?.bone
+      if (!target) return false
+      include(target.world.x, target.world.y)
+      if (!(preferSlot && slot?.bone)) {
+        const tip = this.displayTip(target)
+        include(tip.x, tip.y)
+      }
+    }
+    if (!Number.isFinite(minX)) return false
+
+    const dx = maxX - minX, dy = maxY - minY
+    const padding = Math.min(56, Math.min(width, height) * .17)
+    const zoom = Math.min((width - padding * 2) / Math.max(32, dx),
+      (height - padding * 2) / Math.max(32, dy))
+    // A lone joint is a pan target. Cap its zoom so the surrounding rig stays visible.
+    const targetZoom = dx < 1 && dy < 1 ? Math.min(s.cam.zoom, 8, zoom) : Math.min(12, zoom)
+    s.cam.x = minX + dx / 2
+    s.cam.y = minY + dy / 2
+    s.cam.zoom = Math.max(.02, targetZoom)
+    s.emit('cam')
+    return true
+  }
+
+  visibleBoneGeometry() {
+    const s = this.state
+    const mode = s.view.boneMode || 'all'
+    if (!s.view.showBones || mode === 'none' || s.view.cleanPreview) return []
+    const active = s.skel.boneByName.get(s.sel.bone)
+    let chain = null
+    if (mode === 'sel' && active) {
+      chain = new Set()
+      for (let p = active.parent; p; p = p.parent) chain.add(p)
+      const next = [active]
+      while (next.length) {
+        const bone = next.pop()
+        chain.add(bone)
+        for (const child of bone.children) next.push(s.skel.bones[child])
+      }
+    }
+    const width = this.viewW, height = this.viewH
+    const screen = (x, y) => s.worldToScreen(x, y, width, height)
+    const out = []
+    for (const bone of s.skel.bones) {
+      const selected = bone === active
+      if (chain && !chain.has(bone)) continue
+      if (!chain && !selected && bone.depth > 6 && s.cam.zoom < .25) continue
+      const head = screen(bone.world.x, bone.world.y)
+      const tip = this.displayTip(bone)
+      const tail = screen(tip.x, tip.y)
+      const length = Math.hypot(tail.x - head.x, tail.y - head.y)
+      if (Number.isFinite(length)) out.push({ bone, head, tail, length, selected })
+    }
+    return out
   }
 
   drawBones(ctx) {
-    const s = this.state
-    const sel = s.sel.bone
-    const mode = s.view.boneMode || 'all'
-    if (mode === 'none') return
-    const light = this.canvasBackground().light
-    const colors = light
-      ? { selected: '#8a4d09', hover: '#155e95', bone: '#3e688c', joint: '#41749b', label: '#243e57' }
-      : { selected: '#ffd479', hover: '#8fd0ff', bone: 'rgba(150,190,230,0.65)', joint: '#7fb2dd', label: 'rgba(190,210,230,0.75)' }
-    let allow = null
-    if (mode === 'sel' && sel) {
-      allow = new Set()
-      const selBone = s.skel.boneByName.get(sel)
-      let cur = selBone
-      while (cur) { allow.add(cur.name); cur = cur.parent }
-      const walk = (b) => { for (const ci of b.children) { const ch = s.skel.bones[ci]; if (!ch) continue; allow.add(ch.name); walk(ch) } }
-      if (selBone) walk(selBone)
-    }
+    const shapes = this.visibleBoneGeometry()
+    if (!shapes.length) return
+    const guide = BONE_GUIDES[this.canvasBackground().light ? 'light' : 'dark']
+    const selected = shapes.find((shape) => shape.selected)
+    const hovered = shapes.find((shape) => shape.bone.name === this.hover?.name)
+    const chain = this.state.view.boneMode === 'sel' && selected
     ctx.save()
-    for (const b of s.skel.bones) {
-      if (allow && !allow.has(b.name)) continue
-      const d = b.depth || 0
-      if (d > 6 && s.cam.zoom < 0.25) continue
-      const p = this.w2s(b.world.x, b.world.y)
-      const tip = this.boneTip(b)
-      const q = this.w2s(tip.x, tip.y)
-      const isSel = b.name === sel
-      const isHover = this.hover && this.hover.type === 'bone' && this.hover.name === b.name
-      // 骨骼线
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+
+    // Draw only meaningful offsets, behind the joints. A faint dash denotes hierarchy rather than a bone.
+    if (selected) {
+      const byBone = new Map(shapes.map((shape) => [shape.bone, shape]))
+      ctx.setLineDash([3, 5])
+      ctx.lineWidth = 1.25
+      ctx.strokeStyle = guide
       ctx.beginPath()
-      ctx.moveTo(p.x, p.y)
-      ctx.lineTo(q.x, q.y)
-      ctx.strokeStyle = isSel ? colors.selected : isHover ? colors.hover : colors.bone
-      ctx.lineWidth = isSel ? 2.5 : 1.3
-      ctx.stroke()
-      // 关节
-      ctx.beginPath()
-      const r = isSel ? 4.5 : 2.6
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2)
-      ctx.fillStyle = isSel ? colors.selected : colors.joint
-      ctx.fill()
-      ctx.strokeStyle = 'rgba(0,0,0,0.55)'
-      ctx.lineWidth = 1
-      ctx.stroke()
-      // 名字
-      if (s.cam.zoom > 0.32 && (isSel || b.depth <= 4)) {
-        ctx.font = '10px "Consolas", monospace'
-        ctx.fillStyle = isSel ? colors.selected : colors.label
-        ctx.fillText(b.name, p.x + 6, p.y - 5)
+      for (const shape of shapes) {
+        const parent = byBone.get(shape.bone.parent)
+        if (!parent || (!chain && shape !== selected && parent !== selected)) continue
+        if (Math.hypot(parent.tail.x - shape.head.x, parent.tail.y - shape.head.y) < 12) continue
+        ctx.moveTo(parent.tail.x, parent.tail.y)
+        ctx.lineTo(shape.head.x, shape.head.y)
       }
-      this.boneRects.push({ name: b.name, x: p.x, y: p.y, tx: q.x, ty: q.y })
+      ctx.stroke()
+      ctx.setLineDash([])
     }
+
+    const display=boneDisplay(this.state.view.boneDisplay)
+    const paint=(shape,role)=>{
+      const passive=role==='passive'
+      const related=passive && selected && (shape.bone===selected.bone.parent || shape.bone.parent===selected.bone)
+      ctx.globalAlpha=passive ? display.alpha*(display.focus && selected && !related ? .68 : 1) : 1
+      paintBone(ctx,shape,role,display)
+    }
+    for(const shape of shapes) if(shape!==selected && shape!==hovered) paint(shape,'passive')
+    if(hovered && hovered!==selected) paint(hovered,'hover')
+    if(selected) paint(selected,'selected')
+    ctx.globalAlpha=1
+    const labeled = hovered || selected
+    if (labeled && display.labels && this.drag?.type!=='createbone') this.drawBoneLabel(ctx, labeled,shapes)
     ctx.restore()
+  }
+
+  drawBoneLabel(ctx, { bone, head, tail, selected },shapes) {
+    const width = this.viewW, height = this.viewH
+    if (width < 36 || height < 30 || head.x < -6 || head.y < -6 || head.x > width + 6 || head.y > height + 6) return
+    ctx.font = '600 11px "Segoe UI", "Microsoft YaHei UI", sans-serif'
+    const maxTextWidth = Math.min(232, width - 24)
+    const name = String(bone.name ?? '')
+    if (!name) return
+    let label = name.length > 80 ? name.slice(0, 79) + '…' : name
+    if (ctx.measureText(label).width > maxTextWidth) {
+      for (const chars = Array.from(label); chars.length > 1;) {
+        chars.pop()
+        label = chars.join('') + '…'
+        if (ctx.measureText(label).width <= maxTextWidth) break
+      }
+    }
+    const pillWidth = Math.ceil(ctx.measureText(label).width) + 16
+    // Choose a vacant corner around the joint. Prefer a stable position over a
+    // moving label in playback, where the pose changes on every frame.
+    const offsets=[[16,-29],[-pillWidth-16,-29],[16,9],[-pillWidth-16,9],[-pillWidth/2,-40],[-pillWidth/2,20],[24,-10],[-pillWidth-24,-10]]
+    let x,y,best=Infinity
+    for(const [dx,dy] of offsets) {
+      const left=Math.max(4,Math.min(width-pillWidth-4,head.x+dx))
+      const top=Math.max(4,Math.min(height-24,head.y+dy))
+      const cx=left+pillWidth/2,cy=top+10
+      const inside=p=>Math.abs(p.x-cx)<pillWidth/2+7 && Math.abs(p.y-cy)<17
+      let score=inside(head)?100:0
+      if(segmentTouchesBox(head,tail,left-6,top-6,left+pillWidth+6,top+26))score+=80
+      for(const other of shapes){
+        if(inside(other.head))score+=3
+        if(inside(other.tail))score++
+        if(distToSegment(cx,cy,other.head.x,other.head.y,other.tail.x,other.tail.y)<14)score+=2
+        if(score>=best)break
+      }
+      if(score<best){best=score;x=left;y=top}
+      if(!score || (this.state.playing && score<80))break
+    }
+    ctx.beginPath()
+    ctx.roundRect(x, y, pillWidth, 20, 5)
+    ctx.fillStyle = '#151f30'
+    ctx.fill()
+    ctx.strokeStyle = selected?'#d5a04f':'#7799b5'
+    ctx.lineWidth = 1
+    ctx.stroke()
+    ctx.fillStyle = selected?'#ffe2a1':'#ebf6ff'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, x + 8, y + 10)
   }
 
   drawConstraints(ctx) {
@@ -269,11 +416,8 @@ export class Viewport {
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         ctx.strokeRect(p.x + dx * 24 - 3, p.y + dy * 24 - 3, 6, 6)
       }
-    } else if (s.tool === 'bone') {
-      ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, Math.PI * 2); ctx.stroke()
     }
     ctx.restore()
-    this.drawMaskOverlay(ctx)
   }
 
   // ---------------------------------------------------------------- 蒙版（clipping）编辑
@@ -331,7 +475,7 @@ export class Viewport {
     const slot = s.skel.slotByName.get(s.sel.slot)
     if (!slot) return null
     const att = s.skel.currentAttachment(slot)
-    if (!att || att.type !== 'mesh') return null
+    if (!att || !['mesh', 'linkedmesh'].includes(att.type)) return null
     return { slot, att }
   }
 
@@ -447,15 +591,15 @@ export class Viewport {
   startWeight(p, e) {
     const s = this.state
     // 没有选中网格时，点一下选中它
-    let t = this.deformTarget()
-    if (!t) {
+    let target = this.deformTarget()
+    if (!target) {
       const hit = this.pickAttachment(p.x, p.y)
-      if (hit && hit.attachment && hit.attachment.type === 'mesh') {
+      if (hit && hit.attachment && ['mesh', 'linkedmesh'].includes(hit.attachment.type)) {
         s.selectSlot(hit.slot.name)
-        t = this.deformTarget()
+        target = this.deformTarget()
       }
     }
-    if (!t) { s.emit('toast', { text: t("权重工具：先选中一个网格插槽（或用选择工具点一下网格）"), type: 'err' }); return }
+    if (!target) { s.emit('toast', { text: t("权重工具：先选中一个网格插槽（或用选择工具点一下网格）"), type: 'err' }); return }
     if (!s.sel.bone) {
       const b = this.pickBone(p.x, p.y)
       if (!b) { s.emit('toast', { text: t("权重工具：先在层级里选一根目标骨骼"), type: 'err' }); return }
@@ -465,8 +609,8 @@ export class Viewport {
     if (!hit) { s.emit('toast', { text: t("离网格顶点太远，靠近顶点再刷"), type: 'err' }); return }
     s.beginEdit("刷权重")
     const sign = e.altKey ? -1 : 1
-    s.paintWeights(t.slot.name, t.slot.attachmentName, hit.targets, s.sel.bone, sign * 0.35)
-    this.drag = { type: 'weight', slot: t.slot.name, att: t.slot.attachmentName }
+    s.paintWeights(target.slot.name, target.slot.attachmentName, hit.targets, s.sel.bone, sign * 0.35)
+    this.drag = { type: 'weight', slot: target.slot.name, att: target.slot.attachmentName }
     s.emit('sel')
   }
 
@@ -511,17 +655,35 @@ export class Viewport {
   }
 
   // ---------------------------------------------------------------- 拾取
-  pickBone(sx, sy) {
-    const s = this.state
-    let best = null, bestD = 12
-    for (const b of s.skel.bones) {
-      const p = this.w2s(b.world.x, b.world.y)
-      const tip = this.boneTip(b)
-      const q = this.w2s(tip.x, tip.y)
-      const d = distToSegment(sx, sy, p.x, p.y, q.x, q.y)
-      if (d < bestD) { bestD = d; best = b }
+  pickBone(sx, sy, cycle=false) {
+    const hits=[]
+    const scale=boneDisplay(this.state.view.boneDisplay).scale
+    let bestJoint = null, bestShaft = null
+    let jointDistance = Infinity, shaftDistance = Infinity
+    const active = this.state.sel.bone
+    for (const shape of this.visibleBoneGeometry()) {
+      const { head, tail, length, selected } = shape
+      const pivotDistance = Math.hypot(sx - head.x, sy - head.y)
+      const r=boneRadius(length,scale,selected)
+      const radius=Math.max(selected?10:8,r+2)
+      const shaftRadius=Math.max(selected?8:6,r*(1-pivotDistance/Math.max(length,1))+2)
+      const distance=length>2?distToSegment(sx,sy,head.x,head.y,tail.x,tail.y):Infinity
+      if (cycle && (pivotDistance<=radius || distance<=shaftRadius)) hits.push(shape.bone)
+      if (pivotDistance <= radius
+        && (pivotDistance < jointDistance || (pivotDistance === jointDistance && (selected || bestJoint?.name !== active)))) {
+        bestJoint = shape.bone
+        jointDistance = pivotDistance
+      }
+      if (length > 2) {
+        if (distance <= shaftRadius
+          && (distance < shaftDistance || (distance === shaftDistance && (selected || bestShaft?.name !== active)))) {
+          bestShaft = shape.bone
+          shaftDistance = distance
+        }
+      }
     }
-    return best
+    if(hits.length>1 && hits.some(b=>b.name===active)) return hits[(hits.findIndex(b=>b.name===active)+1)%hits.length]
+    return bestJoint || bestShaft
   }
 
   pickAttachment(sx, sy) {
@@ -535,14 +697,14 @@ export class Viewport {
   startPaint(w, e) {
     const s = this.state
     if (!s.sel.slot) { s.emit('toast', { text: t("先选一个插槽再画"), type: 'err' }); return }
-    const t = s.ensurePaintTarget(s.sel.slot, w)
-    if (!t || t.error) { s.emit('toast', { text: (t && t.error) || t("这张图不能直接绘制"), type: 'err' }); return }
-    if (t.outside) return
-    const px = t.pixel
-    s.stampPaint(t, px.x, px.y, e.pressure || 1)
+    const target = s.ensurePaintTarget(s.sel.slot, w)
+    if (!target || target.error) { s.emit('toast', { text: (target && target.error) || t("这张图不能直接绘制"), type: 'err' }); return }
+    if (target.outside) return
+    const px = target.pixel
+    s.stampPaint(target, px.x, px.y, e.pressure || 1)
     s.dirty = true
-    if (this.renderer) this.renderer.invalidateImage(t.att.path)
-    this.drag = { type: 'paint', target: t, last: px }
+    if (this.renderer) this.renderer.invalidateImage(target.att.path)
+    this.drag = { type: 'paint', target, last: px }
     this.draw()
   }
 
@@ -589,13 +751,14 @@ export class Viewport {
     const p = this.local(e)
     const s = this.state
     const w = this.s2w(p.x, p.y)
-    const isPan = e.button === 1 || e.button === 2 || e.altKey
+    const isPan = e.button === 1 || e.button === 2 || (e.altKey && s.tool !== 'weight') || (s.view.cleanPreview && e.button === 0)
     if (isPan) {
       this.drag = { type: 'pan', sx: p.x, sy: p.y, camX: s.cam.x, camY: s.cam.y }
+      this.overlay.style.cursor = 'grabbing'
       return
     }
-    if (e.button !== 0) return
-    const bone = this.pickBone(p.x, p.y)
+    if (e.button !== 0 || s.view.cleanPreview) return
+    const bone = this.pickBone(p.x, p.y, e.ctrlKey && s.tool==='select')
     const att = this.pickAttachment(p.x, p.y)
 
     if (s.tool === 'bone') {
@@ -640,9 +803,10 @@ export class Viewport {
     }
     const b = s.skel.boneByName.get(s.sel.bone)
     if (!b) return
-    s.beginEdit({ rotate: "旋转骨骼", translate: "平移骨骼", scale: "缩放骨骼", shear: "剪切骨骼" }[s.tool] || "编辑骨骼")
+    const savePose = !s.animName || s.autoKey
+    if (savePose) s.beginEdit({ rotate: "旋转骨骼", translate: "平移骨骼", scale: "缩放骨骼", shear: "剪切骨骼" }[s.tool] || "编辑骨骼")
     this.drag = {
-      type: s.tool, bone: b, startW: w, startX: p.x, startY: p.y,
+      type: s.tool, savePose, bone: b, startW: w, startX: p.x, startY: p.y,
       pose: { ...b.pose }, setup: { ...b.setup },
       startAngle: Math.atan2(w.y - b.world.y, w.x - b.world.x),
       startDist: Math.hypot(w.x - b.world.x, w.y - b.world.y) || 1,
@@ -655,7 +819,6 @@ export class Viewport {
     const s = this.state
     const w = this.s2w(p.x, p.y)
     this.mouse = { x: p.x, y: p.y, wx: w.x, wy: w.y }
-    this.boneRects.length = 0
     const d = this.drag
     if (d) {
       if (d.type === 'pan') {
@@ -664,7 +827,9 @@ export class Viewport {
         s.emit('cam')
         return
       }
+      if (s.view.cleanPreview) return
       if (d.type === 'createbone') {
+        d.endW=w
         s.emit('overlay')
         return
       }
@@ -691,7 +856,7 @@ export class Viewport {
         let delta = (a - d.startAngle) * RAD
         if (e.shiftKey) delta = Math.round(delta / 15) * 15
         const field = e.ctrlKey ? 'shearX' : 'rotation'
-        s.setBonePose(b.name, field, d.pose[field] + delta, { key: true })
+        s.setBonePose(b.name, field, d.pose[field] + delta)
       } else if (d.type === 'translate') {
         const parent = b.parent
         let dx = w.x - d.startW.x, dy = w.y - d.startW.y
@@ -704,31 +869,39 @@ export class Viewport {
         if (e.shiftKey) {
           if (Math.abs(dx) > Math.abs(dy)) ny = d.pose.y; else nx = d.pose.x
         }
-        s.setBonePose(b.name, 'x', nx, { key: true })
-        s.setBonePose(b.name, 'y', ny, { key: true })
+        s.setBonePose(b.name, 'x', nx)
+        s.setBonePose(b.name, 'y', ny)
       } else if (d.type === 'scale') {
         const dist = Math.hypot(w.x - d.worldStart.x, w.y - d.worldStart.y)
         let f = Math.max(0.01, dist / d.startDist)
         if (e.shiftKey) f = Math.round(f * 10) / 10
         const sx = d.pose.scaleX * f
-        s.setBonePose(b.name, 'scaleX', sx, { key: true })
-        if (e.shiftKey) s.setBonePose(b.name, 'scaleY', d.pose.scaleY * f, { key: true })
+        s.setBonePose(b.name, 'scaleX', sx)
+        if (e.shiftKey) s.setBonePose(b.name, 'scaleY', d.pose.scaleY * f)
       } else if (d.type === 'shear') {
         const a = Math.atan2(w.y - d.worldStart.y, w.x - d.worldStart.x)
         let delta = (a - d.startAngle) * RAD
-        s.setBonePose(b.name, 'shearX', d.pose.shearX + delta, { key: true })
+        s.setBonePose(b.name, 'shearX', d.pose.shearX + delta)
       }
       return
     }
-    // hover
-    const bone = this.pickBone(p.x, p.y)
-    this.hover = bone ? { type: 'bone', name: bone.name } : null
+    const inside = e.target === this.overlay
+    if (!inside || s.view.cleanPreview) {
+      this.hover = null
+      this.hoverVertex = -1
+      this.overlay.style.cursor = s.view.cleanPreview ? 'grab' : ''
+      return
+    }
+    const selectsBone = !s.tool || s.tool === 'select' || (!s.sel.bone
+      && !['bone', 'deform', 'paint'].includes(s.tool))
+    const bone = selectsBone ? this.pickBone(p.x, p.y) : null
+    this.hover = bone ? { name: bone.name } : null
     if (s.tool === 'deform') {
       const hit = this.nearestVertex(p)
       this.hoverVertex = hit ? hit.vi : -1
     } else this.hoverVertex = -1
     s.emit('cursor', { wx: w.x, wy: w.y })
-    this.overlay.style.cursor = s.tool === 'bone' ? 'crosshair' : bone ? 'pointer' : 'default'
+    this.overlay.style.cursor = ['bone', 'paint'].includes(s.tool) ? 'crosshair' : bone ? 'pointer' : 'default'
   }
 
   onMouseUp(e) {
@@ -746,20 +919,22 @@ export class Viewport {
       this.draw()
       return
     }
+    if (d.type === 'createbone' && s.view.cleanPreview) {
+      this.drag = null
+      return
+    }
     if (d.type === 'createbone') {
       const p = this.local(e)
       const w = this.s2w(p.x, p.y)
       const parentName = s.sel.bone || (s.skel.bones[0] && s.skel.bones[0].name)
       const parent = parentName ? s.skel.boneByName.get(parentName) : null
-      let lx = w.x, ly = w.y, rot = 0, len = 0
-      if (parent) {
-        const inv = invert(parent.world)
-        const t = applyM(inv, w.x, w.y)
-        lx = t.x; ly = t.y
-        rot = Math.atan2(ly, lx) * RAD
-        len = Math.hypot(lx, ly)
-      }
-      if (len > 2) {
+      const inv=parent && invert(parent.world)
+      const local=v=>inv?applyM(inv,v.x,v.y):v
+      const {x:lx,y:ly}=local(d.startW)
+      const end=local(w)
+      const rot=Math.atan2(end.y-ly,end.x-lx)*RAD
+      const len=Math.hypot(end.x-lx,end.y-ly)
+      if (len>.005 && Math.hypot(w.x-d.startW.x,w.y-d.startW.y)*s.cam.zoom>2) {
         s.beginEdit("新建骨骼")
         const name = s.uniqueName('bone')
         s.doc.bones.push({ name, parent: parentName || undefined, x: round2(lx), y: round2(ly), rotation: round2(rot), length: round2(len) })
@@ -774,7 +949,9 @@ export class Viewport {
     } else if (d.type === 'weight') {
       s.endEdit()
       s.emit('sel')
-    } else if (d.type !== 'pan') {
+    } else if (d.type === 'pan') {
+      this.overlay.style.cursor = s.view.cleanPreview ? 'grab' : ''
+    } else if (d.savePose) {
       s.endEdit()
       s.emit('keys')
     }
@@ -798,16 +975,31 @@ export class Viewport {
 
   onDoubleClick(e) {
     const s = this.state
+    if (s.view.cleanPreview || e.ctrlKey) return
     const p = this.local(e)
     const att = this.pickAttachment(p.x, p.y)
     if (att) {
       s.selectSlot(att.slot.name)
-      s.selectBone(att.slot.bone ? att.slot.bone.name : null)
       s.emit('focus-attachment', { slot: att.slot.name, att: att.attachment })
     }
   }
 
   emitSel() { this.state.emit('sel') }
+}
+
+// Intersect the parameter intervals where the segment is inside each slab.
+function segmentTouchesBox(a,b,left,top,right,bottom) {
+  let lo=0,hi=1
+  for(const [start,end,min,max] of [[a.x,b.x,left,right],[a.y,b.y,top,bottom]]){
+    if(start===end){
+      if(start<min || start>max)return false
+      continue
+    }
+    const u=(min-start)/(end-start),v=(max-start)/(end-start)
+    lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v))
+    if(lo>hi)return false
+  }
+  return true
 }
 
 function distToSegment(px, py, x1, y1, x2, y2) {

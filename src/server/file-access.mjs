@@ -45,6 +45,12 @@ async function missingParents(file, scope, create) {
         if (e.code !== 'ENOENT') throw e
         return null
       })
+      // A sibling media writer may have created this directory between the
+      // two probes. Resolve it again and run the same scope check below.
+      if (create && entry?.isDirectory()) {
+        real = await fs.realpath(current)
+        break
+      }
       if (entry || !create || current === scope.path) throw httpError(404, '文件或目录不存在')
       result.unshift(path.basename(current))
       current = path.dirname(current)

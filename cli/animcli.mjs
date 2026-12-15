@@ -8,8 +8,16 @@ import { cliHelp, cliLanguageOptions } from '../src/i18n/cli.js'
 
 const EXIT = { OK: 0, USAGE: 2, VALIDATION: 3, CONFLICT: 4, DENIED: 5 }
 
+// Only the isolated Windows starter sets this, never pass it to the host.
+const reply = process.env.ANIMCLI_START_REPLY
+delete process.env.ANIMCLI_START_REPLY
+function answer(text) {
+  if (reply) fs.writeFileSync(reply, text, {flag:'wx',mode:0o600})
+  else process.stdout.write(text)
+}
+
 function fail(code, message, details = null, exit = EXIT.USAGE) {
-  process.stdout.write(JSON.stringify({ ok: false, error: { code, message, details } }) + '\n')
+  answer(JSON.stringify({ ok: false, error: { code, message, details } }) + '\n')
   process.exit(exit)
 }
 
@@ -50,7 +58,7 @@ async function main() {
   if (flags.help === true) {
     const help = cliHelp(flags.lang)
     if (!help) fail('USAGE', '--lang must be one of: ' + cliLanguageOptions.replaceAll('|', ', '))
-    process.stdout.write(help)
+    answer(help)
     return
   }
   const [group, sub] = _
@@ -61,10 +69,20 @@ async function main() {
     const { token: _token, ...started } = await startInstance(appRoot, {
       allow: flags.allow, allowWrite: flags['allow-write'], desktop: flags.desktop,
     })
-    process.stdout.write(JSON.stringify({ ok: true, ...started }) + '\n')
+    answer(JSON.stringify({ ok: true, ...started }) + '\n')
     return
   }
 
+  if (group === 'dst' && sub === 'check') {
+    const inputs = _.slice(2)
+    if (!inputs.length || Object.keys(flags).some(k => k !== 'together') || ('together' in flags && flags.together !== true))
+      fail('USAGE', 'animcli dst check <dir|file> ... [--together]')
+    const { checkBundles } = await import('./dst-check.mjs')
+    const checks = await checkBundles(inputs, flags.together)
+    answer(JSON.stringify(checks) + '\n')
+    if (!checks.ok) process.exitCode = EXIT.VALIDATION
+    return
+  }
   const conn = await findInstance(appRoot, flags['token-file'])
   if (!conn) fail('NO_INSTANCE', '找不到运行中的实例（animcli server start 启动）')
   conn.txn = flags.txn || process.env.ANIMCLI_TXN_TOKEN

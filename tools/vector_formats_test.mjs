@@ -43,6 +43,10 @@ if (ai && fs.existsSync(ai)) {
 
 // 3) PDF 真实样本回归（过滤器改动后仍能出路径）
 {
+  const bundled = new URL('../samples/test_vector_flate.pdf', import.meta.url)
+  const vector = await pdfToSvg(new Uint8Array(fs.readFileSync(bundled)))
+  assert.equal(vector.paths, 3, 'Flate 压缩矢量路径数')
+  ok('PDF 内置样例：3 条矢量路径')
   const pdfs = []
   const walk = (d, n) => {
     if (n > 6 || pdfs.length >= 4) return

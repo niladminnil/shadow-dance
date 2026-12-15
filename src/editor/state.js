@@ -1,6 +1,7 @@
 // 骨匠 OSSA — 编辑器状态、撤销、关键帧读写
+import { retargetStudio } from '../core/controller.js'
 import { createEmptyDoc, normalizeDoc, cloneDoc, animationDuration } from '../core/spine.js'
-import { Skeleton, ensureTrack, writeKey, removeKey } from '../core/skeleton.js'
+import { Skeleton, ensureTrack, writeKey, removeKey, sampleMulti } from '../core/skeleton.js'
 import { decodeMesh, encodeMesh, vertexSetupWorld, worldToBoneLocal } from '../core/mesh.js'
 import { buildAlphaMesh, regionToCanvas } from '../core/automsh.js'
 import { canvasOf, createSliceSession, commitSliceSession, sliceSourceForAttachment } from '../core/sliceedit.js'
@@ -8,13 +9,28 @@ import { Assets, normName } from '../core/assets.js'
 import { lerp, parseColor, formatColor, deepClone, DEG, cosD, sinD } from '../core/math.js'
 import { createTranslator } from '../i18n/index.js'
 import { editorMessages } from '../i18n/editor.js'
+import { skinComposeMessages } from '../i18n/skin-compose.js'
 import { workspaceMessages } from '../i18n/workspace.js'
 import { DEFAULT_CANVAS_BACKGROUND, normalizeCanvasBackgroundValue } from './canvas-background.js'
+import { historyEntry } from './history.js'
 
 const MAX_UNDO = 60
 
 const t = createTranslator(workspaceMessages)
-const tEditor = createTranslator(editorMessages)
+const tEditor = createTranslator({ ...editorMessages, ...skinComposeMessages })
+
+// Names are supplied by the artist and may also be properties of Object.prototype.
+function ownEntry(parent, name, create) {
+  if (!Object.hasOwn(parent, name)) Object.defineProperty(parent, name, {
+    value: create(), writable: true, enumerable: true, configurable: true,
+  })
+  return parent[name]
+}
+
+const boneFields = {
+  rotation: ['rotate', 'angle'], x: ['translate', 'x'], y: ['translate', 'y'],
+  scaleX: ['scale', 'x'], scaleY: ['scale', 'y'], shearX: ['shear', 'x'], shearY: ['shear', 'y'],
+}
 
 export class State {
   constructor() {
@@ -33,7 +49,7 @@ export class State {
     this.snap = 0.01
     this.cam = { x: 0, y: 100, zoom: 1 }
     this.view = { showBones: true, showMesh: false, showImages: true, showGrid: true, boneMode: 'all', canvasBackground: DEFAULT_CANVAS_BACKGROUND }
-    this.sel = { bone: null, slot: null, att: null, keys: [] }
+    this.sel = { bone: null, slot: null, activeObject: null, att: null, keys: [] }
     this.undoStack = []
     this.redoStack = []
     this.listeners = new Map()
@@ -71,7 +87,27 @@ export class State {
     return () => this.listeners.get(evt).delete(fn)
   }
 
+  retargetStudio(kind, oldName, newName) {
+    retargetStudio(this.doc, kind, oldName, newName)
+    if (kind==='slot') {
+      for (const anim of Object.values(this.doc.animations)) {
+        if (!anim.drawOrderFolder) continue
+        for (const folder of anim.drawOrderFolder) {
+          folder.slots=folder.slots.map(n=>n===oldName ? newName : n).filter(Boolean)
+          for (const key of folder.keys || []) {
+            if (!key.offsets) continue
+            for (const off of key.offsets) if (off.slot===oldName) off.slot=newName
+            key.offsets=key.offsets.filter(off=>off.slot)
+          }
+        }
+        anim.drawOrderFolder=anim.drawOrderFolder.filter(f=>f.slots.length)
+      }
+    }
+  }
+
   emit(evt, payload) {
+    if (evt === 'keys' || evt === 'doc' || evt === 'rebuild' || evt === 'anim' || evt === 'play') this._duration = null
+    if (this.skel && (evt === 'keys' || evt === 'doc')) this.skel.dynamics = null
     for (const fn of this.listeners.get(evt) || []) {
       try { fn(payload) } catch (e) { console.error(e) }
     }
@@ -79,24 +115,28 @@ export class State {
 
   // ---------------------------------------------------------------- 文档
   loadDoc(doc, assets, opts = {}) {
-    const prev = this.doc ? {
-      doc: cloneDoc(this.doc),
+    const keep = !opts.noUndo && this.doc && (this.doc.bones.length > 1 || this.doc.slots.length)
+    const prev = keep ? historyEntry(this.doc, this.undoStack.at(-1), {
+      label: opts.undoLabel || '导入/打开工程',
+      snapshotDir: this.snapshotDir,
       assets: this.assets || null,
       animName: this.animName,
       time: this.time,
       projectName: this.projectName,
-      activeSkin: this.skel.activeSkin,
+      skinLayers: [...this.skel.skinLayers],
       canvasBackground: this.view.canvasBackground,
       sel: { ...this.sel, keys: [] },
-    } : null
+    }) : null
     const nextDoc = normalizeDoc(doc || createEmptyDoc())
     const nextSkeleton = new Skeleton(nextDoc)
     const hiddenSlots = new Set(opts.hiddenSlots || [])
     this.doc = nextDoc
+    this.snapshotDir=null
     this.assets = assets || new Assets()
-    this.animName = Object.keys(this.doc.animations || {})[0] || null
+    this.animName = typeof opts.initialAnimation === 'string' && Object.hasOwn(this.doc.animations, opts.initialAnimation)
+      ? opts.initialAnimation : Object.keys(this.doc.animations)[0] || null
     this.time = 0
-    this.sel = { bone: null, slot: null, att: null, keys: [] }
+    this.sel = { bone: null, slot: null, activeObject: null, att: null, keys: [] }
     this.undoStack = []
     this.redoStack = []
     this.hiddenSlots = hiddenSlots
@@ -106,29 +146,27 @@ export class State {
     this.dirty = false
     this.projectName = opts.name ?? this.projectName
     this.skel = nextSkeleton
-    if (this.skel.skins.has(opts.skin)) this.skel.activeSkin = opts.skin
+    this.skel.setSkinLayers(Array.isArray(opts.skinLayers) ? opts.skinLayers : [opts.skin])
     this.applyPose()
     this.emit('doc')
     this.emit('rebuild')
     this.emit('anim')
     // 导入/打开新工程也能 Ctrl+Z 回到上一个工程（含资源）
-    const prevEmpty = !prev || ((prev.doc.bones || []).length <= 1 && (prev.doc.slots || []).length === 0)
-    if (prev && !prevEmpty && !opts.noUndo) {
-      this.undoStack.push({ label: opts.undoLabel || '导入/打开工程', ...prev })
-    }
+    if (prev) this.undoStack.push(prev)
   }
 
   rebuild(opts = {}) {
     const bone = this.sel.bone
     const slot = this.sel.slot
-    const activeSkin = this.skel.activeSkin
+    const skinLayers = this.skel.skinLayers
     this.skel = new Skeleton(this.doc)
-    if (this.skel.skins.has(activeSkin)) this.skel.activeSkin = activeSkin
+    this.skel.setSkinLayers(skinLayers)
     if (!opts.clearSelection) {
       if (bone && this.skel.boneByName.has(bone)) this.sel.bone = bone
       else if (bone) this.sel.bone = null
       if (slot && this.skel.slotByName.has(slot)) this.sel.slot = slot
       else if (slot) this.sel.slot = null
+      if (this.sel.activeObject && !this.sel[this.sel.activeObject]) this.sel.activeObject = null
     }
     this.applyPose()
     this.emit('rebuild')
@@ -149,6 +187,7 @@ export class State {
       this.skel.applyAnimationAtTime(this.animName, this.time)
     } else {
       this.skel.time = this.time
+      this.skel.animName = null
       this.skel.resetPose()
     }
   }
@@ -188,7 +227,13 @@ export class State {
   duration() {
     if (!this.animName) return 0
     const a = this.doc.animations[this.animName]
-    return a ? animationDuration(a) : 0
+    if (!a) return 0
+    if (!this.playing || this.pendingEdit) return animationDuration(a)
+    const cached = this._duration
+    if (cached && cached.anim === a && cached.revision === this.revision) return cached.value
+    const value = animationDuration(a)
+    this._duration = { anim: a, revision: this.revision, value }
+    return value
   }
 
   fps() { return (this.doc.skeleton && this.doc.skeleton.fps) || 30 }
@@ -197,6 +242,10 @@ export class State {
 
   setAnim(name, opts = {}) {
     this.animName = name || null
+    if (!this.animName) {
+      if (this.playing) this.setPlaying(false)
+      if (this.mixEnabled) this.setMixEnabled(false)
+    }
     this.time = opts.time != null ? opts.time : 0
     this.sel.keys = []
     this.applyPose()
@@ -244,16 +293,15 @@ export class State {
       if (assets && outer && !outer.assets) outer.assets = this.assets
       return
     }
-    this.undoStack.push({
+    this.undoStack.push(historyEntry(this.doc, this.undoStack.at(-1), {
       label,
-      doc: cloneDoc(this.doc),
       ...(assets ? { assets: this.assets } : {}),
       animName: this.animName,
       time: this.time,
-      activeSkin: this.skel.activeSkin,
+      skinLayers: [...this.skel.skinLayers],
       canvasBackground: this.view.canvasBackground,
-      sel: { bone: this.sel.bone, slot: this.sel.slot, att: this.sel.att, keys: [] },
-    })
+      sel: { ...this.sel, keys: [] },
+    }))
     if (this.undoStack.length > MAX_UNDO) this.undoStack.shift()
     this.redoStack.length = 0
     this.pendingEdit = label
@@ -277,12 +325,14 @@ export class State {
   undo() {
     const s = this.undoStack.pop()
     if (!s) { this.emit('toast', { text: t('没有可撤销的操作'), type: 'err' }); return }
-    this.redoStack.push({
-      label: s.label, doc: cloneDoc(this.doc), assets: this.assets, animName: this.animName,
-      time: this.time, projectName: this.projectName, activeSkin: this.skel.activeSkin, canvasBackground: this.view.canvasBackground,
-      sel: { bone: this.sel.bone, slot: this.sel.slot, att: this.sel.att, keys: [] },
-    })
+    this.redoStack.push(historyEntry(this.doc, s, {
+      label: s.label, assets: this.assets, animName: this.animName,
+      ...('snapshotDir' in s ? { snapshotDir: this.snapshotDir } : {}),
+      time: this.time, projectName: this.projectName, skinLayers: [...this.skel.skinLayers], canvasBackground: this.view.canvasBackground,
+      sel: { ...this.sel, keys: [] },
+    }))
     this.doc = s.doc
+    if ('snapshotDir' in s) this.snapshotDir = s.snapshotDir
     if (s.assets) this.assets = s.assets
     if (s.projectName != null) this.projectName = s.projectName
     this.animName = s.animName
@@ -290,7 +340,7 @@ export class State {
     this.view.canvasBackground = s.canvasBackground ?? null
     this.sel = { ...this.sel, ...s.sel, keys: [] }
     this.skel = new Skeleton(this.doc)
-    if (this.skel.skins.has(s.activeSkin)) this.skel.activeSkin = s.activeSkin
+    this.skel.setSkinLayers(s.skinLayers ?? [s.activeSkin])
     this.applyPose()
     this.dirty = true
     this.emit('doc'); this.emit('assets'); this.emit('rebuild'); this.emit('anim'); this.emit('time')
@@ -300,8 +350,14 @@ export class State {
   redo() {
     const s = this.redoStack.pop()
     if (!s) { this.emit('toast', { text: t('没有可重做的操作'), type: 'err' }); return }
-    this.undoStack.push({ label: s.label, doc: cloneDoc(this.doc), assets: this.assets, animName: this.animName, time: this.time, projectName: this.projectName, activeSkin: this.skel.activeSkin, canvasBackground: this.view.canvasBackground, sel: { ...this.sel, keys: [] } })
+    this.undoStack.push(historyEntry(this.doc, s, {
+      label: s.label, assets: this.assets, animName: this.animName,
+      ...('snapshotDir' in s ? { snapshotDir: this.snapshotDir } : {}),
+      time: this.time, projectName: this.projectName, skinLayers: [...this.skel.skinLayers], canvasBackground: this.view.canvasBackground,
+      sel: { ...this.sel, keys: [] },
+    }))
     this.doc = s.doc
+    if ('snapshotDir' in s) this.snapshotDir = s.snapshotDir
     if (s.assets) this.assets = s.assets
     if (s.projectName != null) this.projectName = s.projectName
     this.animName = s.animName
@@ -309,7 +365,7 @@ export class State {
     this.view.canvasBackground = s.canvasBackground ?? null
     this.sel = { ...this.sel, ...s.sel, keys: [] }
     this.skel = new Skeleton(this.doc)
-    if (this.skel.skins.has(s.activeSkin)) this.skel.activeSkin = s.activeSkin
+    this.skel.setSkinLayers(s.skinLayers ?? [s.activeSkin])
     this.applyPose()
     this.dirty = true
     this.emit('doc'); this.emit('assets'); this.emit('rebuild'); this.emit('anim'); this.emit('time')
@@ -319,6 +375,7 @@ export class State {
   // ---------------------------------------------------------------- 选择
   selectBone(name, add = false) {
     this.sel.bone = name
+    this.sel.activeObject = name ? 'bone' : null
     if (!add && !this.sel.slot) {
       // 没有选中插槽时，顺手选中该骨骼的第一个插槽（不覆盖已有的插槽选择，权重绘制要用）
       const slot = name ? this.skel.slots.find((s) => s.bone && s.bone.name === name) : null
@@ -331,7 +388,12 @@ export class State {
   selectSlot(name, add = false) {
     this.sel.slot = name
     const slot = name ? this.skel.slotByName.get(name) : null
-    if (slot && slot.bone) this.sel.bone = slot.bone.name
+    if (slot) {
+      if (slot.bone) this.sel.bone = slot.bone.name
+      this.sel.activeObject = 'slot'
+    } else if (this.sel.activeObject === 'slot') {
+      this.sel.activeObject = null
+    }
     this.emit('sel')
   }
 
@@ -341,15 +403,21 @@ export class State {
   }
 
   // ---------------------------------------------------------------- 皮肤
-  setSkin(name) {
-    if (!this.skel.skins.has(name)) name = 'default'
-    this.skel.activeSkin = name
-    this.skel.clearAttachmentCache()
-    this.applyPose()
-    this.dirty = true
+  setSkin(name) { return this.setSkinLayers([name]) }
+
+  setSkinLayers(names) {
+    const selected = [...new Set((Array.isArray(names) ? names : []).filter((name) => this.skel.skins.has(name)))]
+    if (!selected.length) selected.push('default')
+    if (selected.length === this.skel.skinLayers.length &&
+        selected.every((name, index) => name === this.skel.skinLayers[index])) return true
+    this.commit('组合皮肤', () => {
+      this.skel.setSkinLayers(selected)
+      this.applyPose()
+    })
     this.emit('skin')
     this.emit('sel')
     this.emit('anim')
+    return true
   }
 
   // ---------------------------------------------------------------- 关键帧剪贴板
@@ -366,12 +434,16 @@ export class State {
       return t ? t[ref.track] || null : null
     }
     if (ref.group === 'deform') {
-      for (const skin of Object.values(anim.deform || {})) {
-        const m = skin[ref.name]
-        if (m && m[ref.track]) return m[ref.track]
-      }
-      return null
+      return anim.deform?.[ref.skinName ?? 'default']?.[ref.name]?.[ref.track] || null
     }
+    if (ref.group === 'studioInputs') return anim.studioInputs?.[ref.name] || null
+    if (ref.group === 'ik' || ref.group === 'transform') return anim[ref.group]?.[ref.name] || null
+    if (ref.group === 'path') {
+      const path=(anim.paths || anim.path)?.[ref.name]
+      return Array.isArray(path) ? path : path?.[ref.track] || null
+    }
+    if (ref.group === 'physics' || ref.group==='slider') return anim[ref.group]?.[ref.name]?.[ref.track] || null
+    if (ref.group === 'events') return anim.events || null
     if (ref.group === 'drawOrder') return anim.drawOrder || null
     return null
   }
@@ -383,12 +455,19 @@ export class State {
     if (ref.group === 'bone') return ensureTrack(anim, 'bones', ref.name, ref.track)
     if (ref.group === 'slot') return ensureTrack(anim, 'slots', ref.name, ref.track)
     if (ref.group === 'deform') {
-      if (!anim.deform) anim.deform = {}
-      if (!anim.deform.default) anim.deform.default = {}
-      if (!anim.deform.default[ref.name]) anim.deform.default[ref.name] = {}
-      if (!anim.deform.default[ref.name][ref.track]) anim.deform.default[ref.name][ref.track] = []
-      return anim.deform.default[ref.name][ref.track]
+      const slots = ownEntry(anim.deform ||= {}, ref.skinName ?? 'default', () => ({}))
+      const atts = ownEntry(slots, ref.name, () => ({}))
+      return ownEntry(atts, ref.track, () => [])
     }
+    if (ref.group === 'studioInputs') return ownEntry(anim.studioInputs ||= {}, ref.name, () => [])
+    if (ref.group === 'ik' || ref.group === 'transform') return ownEntry(anim[ref.group] ||= {}, ref.name, () => [])
+    if (ref.group === 'path') {
+      const table=anim.paths || anim.path || (anim.paths={})
+      if (Array.isArray(table[ref.name])) table[ref.name]={position:table[ref.name]}
+      return ownEntry(ownEntry(table,ref.name,()=>({})),ref.track,()=>[])
+    }
+    if (ref.group === 'physics' || ref.group==='slider') return ownEntry(ownEntry(anim[ref.group] ||= {}, ref.name, () => ({})), ref.track, () => [])
+    if (ref.group === 'events') return anim.events ||= []
     if (ref.group === 'drawOrder') {
       if (!anim.drawOrder) anim.drawOrder = []
       return anim.drawOrder
@@ -400,23 +479,11 @@ export class State {
     const anim = this.doc.animations[this.animName]
     if (!anim) return 0
     const refs = []
-    for (const [name, tracks] of Object.entries(anim.bones || {})) {
-      for (const [track, keys] of Object.entries(tracks)) {
-        for (const k of keys || []) refs.push({ group: 'bone', name, track, time: k.time || 0 })
-      }
-    }
-    for (const [name, tracks] of Object.entries(anim.slots || {})) {
-      for (const [track, keys] of Object.entries(tracks)) {
-        for (const k of keys || []) refs.push({ group: 'slot', name, track, time: k.time || 0 })
-      }
-    }
-    for (const [name, slots] of Object.entries(anim.deform || {})) {
-      for (const [slotName, atts] of Object.entries(slots)) {
-        for (const [attName, keys] of Object.entries(atts)) {
-          for (const k of keys || []) refs.push({ group: 'deform', name: slotName, track: attName, time: k.time || 0 })
-        }
-      }
-      void name
+    for (const row of this.timelineRows({ allBones: true })) {
+      for (const key of row.keys || []) refs.push({
+        group: row.kind, name: row.name, track: row.track, time: key.time || 0,
+        ...(row.skinName != null ? { skinName: row.skinName } : {}),
+      })
     }
     this.sel.keys = refs
     this.emit('sel')
@@ -431,7 +498,7 @@ export class State {
       const keys = this.trackKeys(ref)
       if (!keys) continue
       const k = keys.find((x) => Math.abs((x.time || 0) - ref.time) < 1e-4)
-      if (k) items.push({ group: ref.group, name: ref.name, track: ref.track, time: k.time || 0, data: deepClone(k) })
+      if (k) items.push({ ...ref, time: k.time || 0, data: deepClone(k) })
     }
     if (!items.length) return 0
     const minT = Math.min(...items.map((i) => i.time))
@@ -446,13 +513,18 @@ export class State {
     this.beginEdit('粘贴关键帧')
     let n = 0
     for (const it of this.clipboard.items) {
-      const keys = this.ensureTrackFor({ group: it.group, name: it.name, track: it.track })
+      const keys = this.ensureTrackFor(it)
       if (!keys) continue
       const time = Math.round((t0 + it.rel) * 10000) / 10000
       const exists = keys.find((k) => Math.abs((k.time || 0) - time) < 1e-4)
       const data = deepClone(it.data)
+      for (const handles of data.curveAbsolute || []) {
+        if (!handles) continue
+        handles[0] += time - it.time
+        handles[2] += time - it.time
+      }
       data.time = time
-      if (exists) Object.assign(exists, data)
+      if (exists) keys[keys.indexOf(exists)] = data
       else keys.push(data)
       keys.sort((a, b) => (a.time || 0) - (b.time || 0))
       n++
@@ -468,18 +540,21 @@ export class State {
   setBonePose(boneName, field, value, opts = {}) {
     const bone = this.skel.boneByName.get(boneName)
     if (!bone) return
-    const fieldMap = {
-      x: 'x', y: 'y', rotation: 'rotation', scaleX: 'scaleX', scaleY: 'scaleY', shearX: 'shearX', shearY: 'shearY',
-      length: 'length', rotationWorld: null,
-    }
-    const keyed = { x: 'x', y: 'y', rotation: 'rotation', scaleX: 'scaleX', scaleY: 'scaleY', shearX: 'shearX', shearY: 'shearY' }
+    if (!Number.isFinite(value)) return
     if (field === 'length') {
       bone.data.length = value
       bone.length = value
+      this.dirty = true
       this.emit('sel')
       return
     }
-    if (!(field in keyed)) return
+    if (!Object.hasOwn(boneFields, field)) return
+    if (!this.animName) {
+      bone.data[field] = bone.setup[field] = value
+      this.skel.computeSetupWorld()
+      this.dirty = true
+    }
+    this.skel.dynamics = null
     bone.pose[field] = value
     this.skel.updateWorldTransform()
     if (this.animName && (opts.key || this.autoKey)) this.keyBoneField(boneName, field, opts.time)
@@ -502,33 +577,42 @@ export class State {
     }
   }
 
-  keyBoneField(boneName, field, time) {
+  keyBoneField(boneName, field, time, notify=true, sourceBone=null) {
     const anim = this.doc.animations[this.animName]
     if (!anim) return
-    const bone = this.skel.boneByName.get(boneName)
+    const bone = sourceBone || this.skel.boneByName.get(boneName)
     if (!bone) return
     const t = time == null ? this.time : time
-    const trackName = field === 'rotation' ? 'rotate' : (field === 'x' || field === 'y') ? 'translate' : (field === 'scaleX' || field === 'scaleY') ? 'scale' : 'shear'
-    const keys = ensureTrack(anim, 'bones', boneName, trackName)
+    if (!Object.hasOwn(boneFields, field)) return
+    const [base, prop] = boneFields[field]
+    const tracks = ownEntry(anim.bones ||= {}, boneName, () => ({}))
+    // The evaluator prioritizes a split axis over the combined track.
+    const split = prop === 'angle' ? null : [base + prop, base + prop.toUpperCase()].find(k => Array.isArray(tracks[k]))
+    const createAxis = !split && !tracks[base] && prop !== 'angle' &&
+      Object.keys(tracks).some(k => k.toLowerCase() === base + (prop === 'x' ? 'y' : 'x'))
+    const trackName = split || (createAxis ? base + prop : base)
+    const keys = tracks[trackName] ||= []
     const val = this.keyValueFor(bone, field)
     let key = keys.find((k) => Math.abs((k.time || 0) - t) < 1e-4)
     if (!key) {
-      key = { time: t }
-      keys.push(key)
-      keys.sort((a, b) => a.time - b.time)
+      // Inserting X between keys must not reset the sampled Y to zero (or vice versa).
+      const initial = {}
+      if (keys.length && trackName === base && prop !== 'angle') {
+        const d = base === 'scale' ? 1 : 0
+        const [x, y] = sampleMulti(keys, t, ['x', 'y'], [d, d])
+        Object.assign(initial, { x, y })
+      }
+      key = writeKey(keys, t, initial)
     }
-    if (trackName === 'rotate') key.angle = round(val)
-    else if (trackName === 'translate' || trackName === 'scale' || trackName === 'shear') {
-      const axis = field.endsWith('X') || field === 'x' ? 'x' : 'y'
-      key[axis] = round(val)
-    }
+    key[trackName === base ? prop : 'value'] = round(val)
+    if (base === 'rotate' && key.value != null) key.value = key.angle
     this.dirty = true
-    this.emit('keys')
+    if(notify)this.emit('keys')
   }
 
   keyBoneAll(boneName, time) {
     const t = time == null ? this.time : time
-    for (const f of ['rotation', 'x', 'y', 'scaleX', 'scaleY']) this.keyBoneField(boneName, f, t)
+    for (const f of Object.keys(boneFields)) this.keyBoneField(boneName, f, t)
     this.emit('keys')
   }
 
@@ -584,12 +668,16 @@ export class State {
       if (c.bones) c.bones = c.bones.map((n) => (n === oldName ? newName : n))
     }
     for (const c of this.doc.path || []) {
-      if (c.target === oldName) c.target = newName
       if (c.bones) c.bones = c.bones.map((n) => (n === oldName ? newName : n))
+    }
+    for (const c of this.doc.physics || []) if (c.bone === oldName) c.bone = newName
+    for (const skin of this.doc.skins) {
+      if (skin.bones) skin.bones = skin.bones.map(n => n === oldName ? newName : n)
     }
     for (const anim of Object.values(this.doc.animations || {})) {
       if (anim.bones && anim.bones[oldName]) { anim.bones[newName] = anim.bones[oldName]; delete anim.bones[oldName] }
     }
+    this.retargetStudio('bone', oldName, newName)
     this.endEdit()
     this.rebuild()
     this.selectBone(newName)
@@ -609,16 +697,39 @@ export class State {
     for (const skin of this.doc.skins || []) {
       const a = skin.attachments || {}
       if (a[oldName]) { a[newName] = a[oldName]; delete a[oldName] }
+      for (const atts of Object.values(a)) for (const att of Object.values(atts)) {
+        if (att.type === 'clipping' && att.end === oldName) att.end = newName
+        if (att.type === 'linkedmesh' && att.slot === oldName) att.slot = newName
+      }
     }
+    for (const c of this.doc.path || []) if (c.target === oldName) c.target = newName
     for (const anim of Object.values(this.doc.animations || {})) {
       if (anim.slots && anim.slots[oldName]) { anim.slots[newName] = anim.slots[oldName]; delete anim.slots[oldName] }
+      for (const table of [anim.deform, anim.attachments]) for (const slots of Object.values(table || {})) {
+        if (Object.hasOwn(slots, oldName)) { slots[newName] = slots[oldName]; delete slots[oldName] }
+      }
+      for (const k of anim.drawOrder || []) for (const offset of k.offsets || []) {
+        if (offset.slot === oldName) offset.slot = newName
+      }
     }
+    this.retargetStudio('slot', oldName, newName)
     if (this.sel && this.sel.slot === oldName) this.sel.slot = newName
     this.endEdit()
     this.rebuild()
     this.emit('hier')
     this.emit('tree')
     return { ok: true, from: oldName, to: newName }
+  }
+
+  linkedSlotDependency(removed) {
+    for (const skin of this.doc.skins) for (const [slot,items] of Object.entries(skin.attachments)) {
+      if (removed.includes(slot)) continue
+      for (const [key,att] of Object.entries(items)) if (att.type==='linkedmesh' && removed.includes(att.slot)) {
+        const message='插槽 '+att.slot+' 正被 '+skin.name+'/'+slot+'/'+key+' 的链接网格引用，请先解除链接'
+        this.emit('toast',{text:message,type:'err'})
+        return {ok:false,code:'LINKED_MESH_IN_USE',message}
+      }
+    }
   }
 
   deleteBone(name) {
@@ -630,21 +741,28 @@ export class State {
       return { ok: false, code: 'HAS_CHILDREN', message: t('骨骼还有子骨骼：') + names.join(', ') }
     }
     const removedIndex = this.doc.bones.findIndex((b) => b.name === name)
+    const slotNames = this.doc.slots.filter((s) => s.bone === name).map((s) => s.name)
+    const issue=this.linkedSlotDependency(slotNames)
+    if (issue) return issue
     this.beginEdit('删除骨骼')
     // 加权网格用「骨骼数组下标」引用骨骼，删骨骼会让后面所有下标前移，必须先记下受影响的顶点
     const orphans = this.collectOrphanVertices(removedIndex)
     this.doc.bones = this.doc.bones.filter((b) => b.name !== name)
-    const slotNames = this.doc.slots.filter((s) => s.bone === name).map((s) => s.name)
     this.doc.slots = this.doc.slots.filter((s) => s.bone !== name)
     for (const skin of this.doc.skins) for (const sn of slotNames) delete skin.attachments[sn]
     const boneRefs = (c) => c.target === name || (c.bones || []).includes(name)
     this.doc.ik = (this.doc.ik || []).filter((c) => !boneRefs(c))
     this.doc.transform = (this.doc.transform || []).filter((c) => !boneRefs(c))
-    this.doc.path = (this.doc.path || []).filter((c) => (c.bones || []).indexOf(name) < 0)
+    this.doc.path = (this.doc.path || []).filter((c) => !slotNames.includes(c.target) && !(c.bones || []).includes(name))
+    if (this.doc.physics) this.doc.physics = this.doc.physics.filter(c => c.bone !== name)
+    for (const skin of this.doc.skins) if (skin.bones) skin.bones = skin.bones.filter(n => n !== name)
     for (const anim of Object.values(this.doc.animations || {})) {
       if (anim.bones) delete anim.bones[name]
       if (anim.slots) for (const sn of slotNames) delete anim.slots[sn]
       if (anim.deform) for (const skin of Object.values(anim.deform)) for (const sn of slotNames) delete skin[sn]
+      if (anim.attachments) for (const skin of Object.values(anim.attachments)) for (const sn of slotNames) delete skin[sn]
+      for (const k of anim.drawOrder || []) if (k.offsets) k.offsets = k.offsets.filter(o => !slotNames.includes(o.slot))
+      for (const key of Object.keys(anim.physics || {})) if (key && !this.doc.physics?.some(c => c.name === key)) delete anim.physics[key]
       for (const group of ['ik', 'transform', 'paths', 'path']) {
         if (!anim[group]) continue
         for (const key of Object.keys(anim[group])) {
@@ -655,6 +773,8 @@ export class State {
       }
     }
     this.remapMeshBoneIndices(removedIndex)
+    this.retargetStudio('bone', name, null)
+    for (const sn of slotNames) this.retargetStudio('slot', sn, null)
     this.endEdit()
     this.rebuild()
     this.rebindOrphanVertices(orphans)
@@ -800,13 +920,26 @@ export class State {
   deleteSlot(name) {
     const slot = this.skel.slotByName.get(name)
     if (!slot) return
+    const issue=this.linkedSlotDependency([name])
+    if (issue) return issue
     this.beginEdit('删除插槽')
     this.doc.slots = this.doc.slots.filter((s) => s.name !== name)
-    for (const skin of this.doc.skins) delete skin.attachments[name]
+    for (const skin of this.doc.skins) {
+      delete skin.attachments[name]
+      for (const atts of Object.values(skin.attachments)) for (const att of Object.values(atts)) {
+        if (att.type === 'clipping' && att.end === name) delete att.end
+      }
+    }
+    const paths = (this.doc.path || []).filter(c => c.target === name)
+    this.doc.path = (this.doc.path || []).filter(c => c.target !== name)
     for (const anim of Object.values(this.doc.animations || {})) {
       if (anim.slots) delete anim.slots[name]
       if (anim.deform) for (const skin of Object.values(anim.deform)) delete skin[name]
+      if (anim.attachments) for (const skin of Object.values(anim.attachments)) delete skin[name]
+      for (const k of anim.drawOrder || []) if (k.offsets) k.offsets = k.offsets.filter(o => o.slot !== name)
+      for (const c of paths) if (anim.paths) delete anim.paths[c.name]
     }
+    this.retargetStudio('slot', name, null)
     this.endEdit()
     this.rebuild()
     this.selectSlot(null)
@@ -861,21 +994,49 @@ export class State {
   }
 
   deleteAttachment(slotName, attName) {
+    const target = this.attachmentTarget(slotName, attName)
+    if (!target) return
     this.beginEdit('删除附件')
-    for (const skin of this.doc.skins) {
-      if (skin.attachments[slotName]) delete skin.attachments[slotName][attName]
+    delete target.skin.attachments[slotName][attName]
+    for (const anim of Object.values(this.doc.animations || {})) {
+      for (const table of [anim.deform, anim.attachments]) {
+        const attachments = table?.[target.skinName]?.[slotName]
+        if (attachments) delete attachments[attName]
+      }
     }
     const slot = this.doc.slots.find((s) => s.name === slotName)
-    if (slot && slot.attachment === attName) slot.attachment = null
+    if (slot?.attachment === attName && !this.doc.skins.some(s => s.attachments?.[slotName]?.[attName])) slot.attachment = null
     this.endEdit()
     this.rebuild()
   }
 
   // ---------------------------------------------------------------- 权重
-  /** 取网格附件（默认皮肤） */
+  /** Resolve against the same visible layers, slot key and linked-mesh timeline as the evaluator. */
+  attachmentTarget(slotName, attName, { geometry = false } = {}) {
+    const slot = this.skel.slotByName.get(slotName)
+    if (!slot) return null
+    let att = this.skel.getAttachment(slot.index, attName ?? slot.attachmentName)
+    const source = att && this.skel.attachmentSource.get(att)
+    if (!source) return null
+    let { skin: skinName, name } = source
+    const timeline = source.timeline || source
+    if (geometry && att.type === 'linkedmesh') {
+      const visited = new Set()
+      while (att?.type === 'linkedmesh') {
+        if (visited.has(att)) return null
+        visited.add(att)
+        name = att.parent
+        skinName = att.skin || 'default'
+        slotName = att.slot || slotName
+        att = this.skel.resolveAttachment(slotName, name, skinName)
+      }
+    }
+    const skin = this.doc.skins.find(s => s.name === skinName)
+    return att && skin ? { att, skin, name, skinName, timeline } : null
+  }
+
   meshAttachment(slotName, attName) {
-    const skin = this.defaultSkin()
-    return (skin.attachments[slotName] || {})[attName] || null
+    return this.attachmentTarget(slotName, attName, { geometry: true })?.att || null
   }
 
   /** 顶点权重列表（默认姿态下），返回 [{boneIndex, w}] */
@@ -903,15 +1064,17 @@ export class State {
     const baseIdx = this.doc.bones.findIndex((b) => b.name === (slot.bone ? slot.bone.name : ''))
     const mesh = decodeMesh(att)
     const world = this.skel.setupWorldByIndex
+    if (!mesh.weighted) {
+      // Preserve *all* unpainted vertices when the first stroke changes the encoding.
+      for (const v of mesh.verts) v.infl = [{ boneIndex: baseIdx, x: v.x, y: v.y, w: 1 }]
+      mesh.weighted = true
+    }
     let changed = 0
     for (const t of targets) {
       const vi = t.vi
       const v = mesh.verts[vi]
-      if (!v) continue
+      if (!v || att.locks?.includes(vi)) continue
       const P = vertexSetupWorld(mesh, vi, world, baseIdx)
-      if (!mesh.weighted) {
-        v.infl = [{ boneIndex: baseIdx, x: 0, y: 0, w: 1 }]
-      }
       const infl = v.infl
       let f = infl.find((x) => x.boneIndex === boneIdx)
       if (!f) {
@@ -977,9 +1140,8 @@ export class State {
 
   /** 按贴图 alpha 轮廓重建网格（比规则网格贴合外形） */
   convertRegionToContourMesh(slotName, attName, opts = {}) {
-    const skin = this.defaultSkin()
-    const att = skin.attachments[slotName] && skin.attachments[slotName][attName]
-    if (!att) return null
+    const { skin, att } = this.attachmentTarget(slotName, attName) || {}
+    if (!att || att.type === 'linkedmesh') return null
     const region = this.assets.findRegion(att.path || attName)
     if (!region) return null
     const page = this.assets.pages.get(region.page)
@@ -1011,10 +1173,10 @@ export class State {
     }
     // 清掉旧的 deform 关键帧（拓扑变了）
     for (const anim of Object.values(this.doc.animations || {})) {
-      for (const skinName of Object.keys(anim.deform || {})) {
-        const s = anim.deform[skinName][slotName]
-        if (s && s[attName]) delete s[attName]
-      }
+      const atts = anim.deform?.[skin.name]?.[slotName]
+      if (atts) delete atts[attName]
+      const modern = anim.attachments?.[skin.name]?.[slotName]?.[attName]
+      if (modern) delete modern.deform
     }
     this.endEdit()
     this.skel.clearAttachmentCache()
@@ -1368,10 +1530,8 @@ export class State {
   }
 
   clippingOf(slotName) {
-    const skin = this.defaultSkin()
-    const atts = (skin && skin.attachments[slotName]) || {}
-    for (const [name, att] of Object.entries(atts)) if (att.type === 'clipping') return { name, att }
-    return null
+    const target = this.attachmentTarget(slotName)
+    return target?.att.type === 'clipping' ? target : null
   }
 
   maskWorldPoints(slotName) {
@@ -1445,9 +1605,8 @@ export class State {
 
   /** 把区域附件转成可变形网格（保留原位置/旋转/缩放） */
   convertRegionToMesh(slotName, attName, rows = 3, cols = 3) {
-    const skin = this.defaultSkin()
-    const att = skin.attachments[slotName] && skin.attachments[slotName][attName]
-    if (!att) return null
+    const { skin, att } = this.attachmentTarget(slotName, attName) || {}
+    if (!att || att.type === 'linkedmesh') return null
     if (att.type === 'mesh') return att
     const w = att.width || 64
     const h = att.height || 64
@@ -1499,21 +1658,24 @@ export class State {
   setDeformPair(slotName, attName, di, dx, dy, keysRef) {
     const anim = this.doc.animations[this.animName]
     if (!anim) return null
-    if (!anim.deform) anim.deform = {}
-    if (!anim.deform.default) anim.deform.default = {}
-    if (!anim.deform.default[slotName]) anim.deform.default[slotName] = {}
-    if (!anim.deform.default[slotName][attName]) anim.deform.default[slotName][attName] = []
-    const keys = anim.deform.default[slotName][attName]
+    const target = this.attachmentTarget(slotName, attName)
+    if (!target?.att.vertices) return null
+    const { att, timeline } = target
+    const len = att.bones ? (att.vertices.length / 3) * 2 : att.vertices.length
+    if (!Number.isInteger(di) || di < 0 || di + 1 >= len) return null
+    const keys = this.ensureTrackFor({ group: 'deform', skinName: timeline.skin, name: timeline.slot || slotName, track: timeline.name })
     const t = this.time
     let key = keys.find((k) => Math.abs((k.time || 0) - t) < 1e-4)
-    if (!key) { key = { time: t }; keys.push(key); keys.sort((a, b) => (a.time || 0) - (b.time || 0)) }
-    if (!key.vertices) {
-      const slot = this.skel.slotByName.get(slotName)
-      const att = slot ? this.skel.getAttachment(slot.index, attName) : null
-      const len = att && att.vertices ? (att.bones ? (att.vertices.length / 3) * 2 : att.vertices.length) : 0
-      key.vertices = new Array(len).fill(0)
+    if (!key) {
+      const deform = this.skel.slotByName.get(slotName)?.deform
+      const vertices = deform?.attName === attName ? Array.from(deform.data) : new Array(len).fill(0)
+      key = writeKey(keys, t, { vertices })
     }
-    if (di + 1 >= key.vertices.length) return key
+    if (key.offset || key.vertices?.length !== len) {
+      const src = key.vertices || []
+      key.vertices = Array.from({ length: len }, (_, i) => src[i - (key.offset || 0)] ?? 0)
+      delete key.offset
+    }
     key.vertices[di] = round4(dx)
     key.vertices[di + 1] = round4(dy)
     if (keysRef) keysRef.push(key)
@@ -1548,6 +1710,7 @@ export class State {
     delete this.doc.animations[oldName]
     this.doc.animations[newName] = a
     if (this.animName === oldName) this.animName = newName
+    this.retargetStudio('anim', oldName, newName)
     this.endEdit()
     this.rebuild()
     this.emit('anim')
@@ -1556,6 +1719,7 @@ export class State {
   deleteAnimation(name) {
     this.beginEdit('删除动画')
     delete this.doc.animations[name]
+    this.retargetStudio('anim', name, null)
     this.endEdit()
     const names = Object.keys(this.doc.animations)
     this.setAnim(names[0] || null)
@@ -1628,23 +1792,23 @@ export class State {
   // ---------------------------------------------------------------- 时间轴行
   pathStatus(attachment) { return this.skel.pathStatus(attachment, t) }
 
-  timelineRows() {
+  timelineRows({ allBones = false } = {}) {
     const rows = []
     const anim = this.doc.animations[this.animName]
     if (!anim) return rows
     const boneTracks = anim.bones || {}
-    const wanted = this.sel.bone && boneTracks[this.sel.bone] ? [this.sel.bone] : Object.keys(boneTracks)
-    const names = wanted.length ? wanted : Object.keys(boneTracks)
+    const names = !allBones && this.sel.bone && boneTracks[this.sel.bone] ? [this.sel.bone] : Object.keys(boneTracks)
     const label = { rotate: t('旋转'), translate: t('平移'), scale: t('缩放'), shear: t('剪切') }
     for (const boneName of names) {
       const tracks = boneTracks[boneName]
-      const active = []
-      for (const tn of ['rotate', 'translate', 'scale', 'shear']) {
-        if (tracks[tn] && tracks[tn].length) active.push(tn)
-      }
+      const active = Object.keys(tracks).filter(k => Array.isArray(tracks[k]) && tracks[k].length)
       if (!active.length) continue
       rows.push({ kind: 'boneHead', name: boneName, label: boneName, indent: 0 })
-      for (const tn of active) rows.push({ kind: 'bone', name: boneName, track: tn, label: label[tn] || tn, keys: tracks[tn], indent: 1 })
+      for (const tn of active) {
+        const axis = /^(translate|scale|shear)(x|y)$/.exec(tn.toLowerCase())
+        const title = axis ? label[axis[1]] + ' ' + axis[2].toUpperCase() : label[tn] || tn
+        rows.push({ kind: 'bone', name: boneName, track: tn, label: title, keys: tracks[tn], indent: 1 })
+      }
     }
     for (const [slotName, tracks] of Object.entries(anim.slots || {})) {
       const active = Object.keys(tracks).filter((k) => tracks[k] && tracks[k].length)
@@ -1658,9 +1822,22 @@ export class State {
         for (const [slotName, atts] of Object.entries(slots)) {
           for (const [attName, keys] of Object.entries(atts)) {
             if (!keys || !keys.length) continue
-            rows.push({ kind: 'deform', name: slotName, track: attName, label: t("变形 · {attName}", { attName }), keys, indent: 1, skinName })
+            rows.push({ kind: 'deform', name: slotName, track: attName, label: t("变形 · {attName}", { attName }) + (skinName === 'default' ? '' : ' · ' + skinName), keys, indent: 1, skinName })
           }
         }
+      }
+    }
+    for (const [name, keys] of Object.entries(anim.studioInputs || {})) {
+      if (Array.isArray(keys) && keys.length) rows.push({ kind: 'studioInputs', name, track: 'value', label: 'ƒ · ' + name, keys, indent: 0 })
+    }
+    for (const kind of ['ik','transform','path']) for (const [name, tracks] of Object.entries(kind==='path'?anim.paths||anim.path||{}:anim[kind]||{})) {
+      for (const [track, keys] of Object.entries(Array.isArray(tracks)?{[kind==='path'?'position':'mix']:tracks}:tracks || {})) {
+        if (Array.isArray(keys) && keys.length) rows.push({kind,name,track,label:name+' · '+kind+' '+track,keys,indent:0})
+      }
+    }
+    for(const kind of ['physics','slider']) for (const [name, tracks] of Object.entries(anim[kind] || {})) {
+      for (const [track, keys] of Object.entries(tracks || {})) {
+        if (Array.isArray(keys) && keys.length) rows.push({ kind, name, track, label: name + ' · ' + track, keys, indent: 0 })
       }
     }
     if (anim.drawOrder && anim.drawOrder.length) rows.push({ kind: 'drawOrder', name: '@drawOrder', track: 'drawOrder', label: t('绘制顺序'), keys: anim.drawOrder, indent: 0 })

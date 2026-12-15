@@ -11,17 +11,54 @@ export function normName(s) {
     .trim()
 }
 
+// Keep compressed directory sources drawable synchronously. Unlike ImageBitmap,
+// a detached Image lets the browser defer decoding and evict cold pixel buffers.
+const archives = new WeakMap()
+const sources = new WeakMap()
+
+export function archivePng(blob, refs) {
+  archives.set(blob, { refs: Object.freeze([...refs]) })
+  return blob
+}
+
+export function originalPng(image) {
+  const source = sources.get(image)
+  if (source && image.complete && image.src === source.url && image.currentSrc === source.url &&
+      image.width === image.naturalWidth && image.height === image.naturalHeight) return source
+  return null
+}
+
+async function loadElement(blob, archive) {
+  const img = new Image()
+  const url = URL.createObjectURL(blob)
+  try {
+    img.decoding = 'async'
+    await new Promise((resolve, reject) => {
+      img.onload = resolve
+      img.onerror = () => reject(new Error('无法读取贴图'))
+      img.src = url
+    })
+    if (archive) sources.set(img, Object.freeze({ blob, refs: archive.refs, url }))
+    return { image: img, width: img.naturalWidth, height: img.naturalHeight }
+  } finally {
+    img.onload = img.onerror = null
+    URL.revokeObjectURL(url)
+  }
+}
+
 export async function imageFromBlob(blob) {
+  const archive = archives.get(blob)
+  if (archive && typeof Image !== 'undefined') {
+    archive.ready ??= loadElement(blob, archive)
+    return { ...await archive.ready }
+  }
   if (typeof createImageBitmap === 'function') {
     try {
       const bmp = await createImageBitmap(blob)
       return { image: bmp, width: bmp.width, height: bmp.height }
     } catch { /* fall through */ }
   }
-  const url = URL.createObjectURL(blob)
-  const img = new Image()
-  await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url })
-  return { image: img, width: img.naturalWidth, height: img.naturalHeight }
+  return loadElement(blob)
 }
 
 export async function imageFromUrl(url) {
@@ -72,16 +109,15 @@ export class Assets {
 
   /** text: atlas 内容；pageImages: {pageName: {image,width,height}} */
   addAtlas(text, pageImages = {}) {
-    const { pages, regions } = parseAtlas(text)
+    const { pages, regions } = parseAtlas(text, pageImages)
     for (const p of pages) {
-      const img = pageImages[p.name]
+      const img = Object.hasOwn(pageImages, p.name) ? pageImages[p.name] : null
       const rec = {
         name: p.name, width: p.width || (img && img.width) || 1,
         height: p.height || (img && img.height) || 1,
         image: img ? img.image : null, filter: p.filter, repeat: p.repeat, pma: p.pma,
       }
       this.pages.set(p.name, rec)
-      if (img && !rec.width) rec.width = img.width
     }
     for (const r of regions) {
       this.regions.set(r.name, r)

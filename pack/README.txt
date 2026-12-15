@@ -1,4 +1,4 @@
-Shadow Dance 0.3.15 · Windows portable editor
+Shadow Dance 0.7.0 · Windows portable editor
 ===========================================
 
 Shadow Dance.exe 使用内置 Node.js 运行本地编辑服务，在 Edge WebView2 窗口中显示。请将三个 WebView2 DLL 与 Shadow Dance.exe 保留在同一目录。需要 Windows 10 或 11 x64 和 Microsoft Edge WebView2 Runtime。
@@ -6,6 +6,10 @@ Shadow Dance.exe 使用内置 Node.js 运行本地编辑服务，在 Edge WebVie
 animcli.exe 内置命令行、无头宿主和 MCP，使用调用者当前目录解析命令中的相对路径。为无头渲染安装 Microsoft Edge。MCP 客户端可以把 animcli.exe 作为 command，将 mcp 作为唯一参数。
 
 「文件」菜单中的「纸盒信使」和「潮汐灯笼」为原创骨骼动画模板，按 CC0 1.0 提供。内嵌许可说明位于 samples/LICENSE.md。
+
+0.7.0 请先打开「文件」里的「星火信使 · 粒子与拖尾」模板，选择 walk，在「制作 → 粒子特效」中拖动发射器，或从「制作 → 镜头与合成」播放双角色镜头。骨骼按钮旁的调节图标可修改样式和粗细。「制作 → 姿势库」可以复用动作姿势。导出到游戏时，如需保留粒子请选择游戏播放包。详见 0.7.0-版本说明.md。
+
+未保存的修改默认约 8 秒后写入可写工程目录下的 Shadow Dance Recovery。每个工程名按单文件和分块方式各保留 3 份。正式存档用 Ctrl+S 保存 .ossa.json，或 Ctrl+Alt+S 增量保存目录工程。目录工程必须保留 objects，使用「浏览本地工程」打开对应的 .ossadir.json。导出的互动 HTML 包含源工程和贴图。
 
 🌐 界面语言支持简体中文、English、日本語、Русский 和 Deutsch。CLI 帮助示例：animcli --help --lang zh-CN
 🌐 Select the interface language in the top bar. CLI help: animcli --help --lang en

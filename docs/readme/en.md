@@ -4,7 +4,25 @@
 
 Shadow Dance is a free, open-source 2D skeletal animation editor and an alternative to Spine. Open existing projects, paint directly on sprite slices, and automate repetitive work with the CLI, headless API, or MCP.
 
-[Download the Windows x64 portable build](https://github.com/niladminnil/shadow-dance/releases/download/v0.3.15/Shadow-Dance-v0.3.15-Windows-x64.zip) · [Read the v0.3.15 release notes](https://github.com/niladminnil/shadow-dance/releases/tag/v0.3.15#english)
+[Download the Windows x64 portable build](https://github.com/niladminnil/shadow-dance/releases/download/v0.7.0/Shadow-Dance-v0.7.0-Windows-x64.zip) · [Read the v0.7.0 release notes](https://github.com/niladminnil/shadow-dance/releases/tag/v0.7.0#english)
+
+## What’s new in v0.7.0
+
+Open **Starlight Courier · Particles and trails** from the File menu. Scrub `walk` to about 0.48 seconds to see sparks at the courier’s feet and a glint on the antenna. Switch to `wave` for falling petals.
+
+![Starlight Courier with tapered bones, visible pivots and the selected bone in gold](../images/bones-070.png)
+
+- Tapered bones have a rounded base and a dark pivot. The selected bone turns gold. Adjust thickness and opacity in **Bone appearance**, or Ctrl-click to cycle through overlapping bones.
+- Save a whole pose, a branch, or one bone in the **Pose library**. Mirror the pose or blend it into another animation before writing keyframes.
+- Attach an emitter to a bone or place it in world space. For a burst on every footfall, set the continuous rate to zero and trigger the burst with the `step` event.
+
+## Choose a game export
+
+**Unity or Godot 4 · Runtime rig** lets the game switch skins, blend clips, receive events and adjust bones. The package includes skeletal data and mesh weights. IK and physics are sampled during export. Changing a bone in the game does not rerun those solvers.
+
+**Game playback package** preserves particles and trails in baked frames. Choose it when the final look matters more than moving individual bones in the game. Runtime rigs omit particles.
+
+All 66 regression checks passed. Godot 4.5.1 rendered 180 baked frames. All 11,692,800 sampled pixels were within tolerance. The Unity C# solver passed 1,290 offline pose comparisons, and the player compiled against two sets of UnityEngine assemblies. **Unity Editor import, shaders and rendering remain unverified.** The ZIPs include `Verify-Unity.ps1` for baked frames and `Verify-UnityRig.ps1` for runtime rigs.
 
 ![Shadow Dance previewing the Paper Courier animation with bones, slots, and the timeline visible](../ui.png)
 
@@ -21,17 +39,20 @@ Convert Don’t Starve Together animation packages and Spriter SCML projects to 
 
 | Format | Support |
 | --- | --- |
-| Spine | Import 3.8 and 4.x JSON or supported `.skel` files with their atlas and textures. Export 3.8.75 or 4.2.0 JSON with atlas and textures. |
-| Spriter / DragonBones | Import Spriter SCML and DragonBones JSON. Export SCML, with the option to bake meshes into sprites. |
+| Spine | Import JSON and supported `.skel` data from Spine 3.8–4.3 with an atlas and textures. Export JSON for 3.8.75, 4.2.0 or 4.3.0 with an atlas and textures. No `.skel` export or direct `.spine` editing. |
+| Spriter / DragonBones | Import and export Spriter SCML and DragonBones JSON. SCML supports character maps and can bake meshes into sprites. |
+| Live2D Cubism | Import and export `motion3.json` and `exp3.json` parameter data. Model preview and baking require the model assets and a compatible Cubism Core for Web supplied separately. |
 | Don’t Starve Together | Import animation ZIPs and unencrypted DYN files. Add `anim.bin`, `build.bin`, and `.tex` files in batches to complete a split package. Edit the available assets and animations, switch between available builds, and compile a game animation ZIP containing `anim.bin`, `build.bin`, and `atlas-*.tex`. |
 | Vector and raster assets | Drag SVG, PNG, JPEG, WebP, GIF, or layered PSD files into the editor. Some AI and PDF vector content is supported. Compatible CDR files can be imported whole or split by object. |
 | Flash / Animate | Import bitmap instances and keyframes from FLA/XFL. Extract embedded bitmaps from some SWF files. |
 
 Native `.ossa.json` projects can store animations and textures together. Conversion fidelity depends on the format version and which object types the formats share. [Formats and coordinate conventions (Chinese)](../FORMATS.md)
 
+Use Ctrl+S for a single `.ossa.json` file or Ctrl+Alt+S for incremental saves. Keep the `objects` folder with its `.ossadir.json` index. Interactive HTML exports include the source project and textures.
+
 ## Windows portable build
 
-1. Download and fully extract `Shadow-Dance-v0.3.15-Windows-x64.zip`.
+1. Download and fully extract `Shadow-Dance-v0.7.0-Windows-x64.zip`.
 2. Double-click `Shadow Dance.exe`. Keep the three WebView2 DLLs beside it. The editor runs on Windows 10 or 11 x64 and requires the Microsoft Edge WebView2 Runtime.
 3. Drag assets into the window or open a template from the File menu. Use the globe button in the top bar to change the interface language. The desktop app remembers your selection.
 

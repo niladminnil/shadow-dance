@@ -1,5 +1,7 @@
-// Spine 3.8 二进制 .skel 解析（对齐 spine-ts 3.8 SkeletonBinary 的读取顺序）
-// 只依赖 ArrayBuffer，无 DOM 依赖，可在 Node 里直接测。
+// Spine .skel 的版本分流及旧版二进制读取。
+import { parseSkel4, readSkel4Version } from './skel4.js'
+
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 const TRANSFORM_MODES = ['normal', 'onlyTranslation', 'noRotationOrReflection', 'noScale', 'noScaleOrReflection']
 const BLEND_MODES = ['normal', 'additive', 'multiply', 'screen']
@@ -13,23 +15,20 @@ class Reader {
     this.i = 0
     this.strings = []
     this.view = new DataView(this.b.buffer, this.b.byteOffset, this.b.byteLength)
-    this.little = true
-  }
-  /** 有第三方工具/转换器会把浮点写成大端；按首字段自动判定 */
-  detectEndian() {
-    const off = this.i
-    if (off + 4 > this.b.length) return
-    const le = this.view.getFloat32(off, true)
-    const be = this.view.getFloat32(off, false)
-    const okLe = Number.isFinite(le) && Math.abs(le) < 1e6
-    const okBe = Number.isFinite(be) && Math.abs(be) < 1e6
-    if (!okLe && okBe) this.little = false
+    this.little = false
+    this.unusualFloats = 0
   }
   byte() { return this.view.getInt8(this.i++) }
-  ubyte() { return this.b[this.i++] }
-  short() { const v = this.view.getInt16(this.i, this.little); this.i += 2; return v }
+  short() { const v = this.view.getUint16(this.i, this.little); this.i += 2; return v }
   int32() { const v = this.view.getInt32(this.i, this.little); this.i += 4; return v }
-  float() { const v = this.view.getFloat32(this.i, this.little); this.i += 4; return v }
+  float() {
+    const value = this.view.getFloat32(this.i, this.little)
+    this.i += 4
+    if (!Number.isFinite(value)) throw new Error('Invalid Spine 3.8 float')
+    const magnitude = Math.abs(value)
+    if (magnitude > 1e12 || (magnitude > 0 && magnitude < 1e-20)) this.unusualFloats++
+    return value
+  }
   bool() { return this.byte() !== 0 }
   int() {
     let b = this.byte()
@@ -47,33 +46,20 @@ class Reader {
     return r
   }
   string() {
-    const byteCount = this.int()
-    if (byteCount === 0) return null
-    if (byteCount === 1) return ''
-    const n = byteCount - 1
-    let out = ''
-    let read = 0
-    while (read < n) {
-      const b = this.byte()
-      const hi = b >> 4
-      if (hi === 12 || hi === 13) {
-        out += String.fromCharCode(((b & 0x1f) << 6) | (this.byte() & 0x3f))
-        read += 2
-      } else if (hi === 14) {
-        out += String.fromCharCode(((b & 0x0f) << 12) | ((this.byte() & 0x3f) << 6) | (this.byte() & 0x3f))
-        read += 3
-      } else {
-        out += String.fromCharCode(b)
-        read++
-      }
-    }
-    return out
+    const length = this.int() - 1
+    if (length === -1) return null
+    if (length < 0 || length > this.b.length - this.i) throw new Error('Invalid Spine 3.8 string length')
+    const result = utf8.decode(this.b.subarray(this.i, this.i + length))
+    this.i += length
+    return result
   }
   stringRef() {
     const idx = this.int()
+    if (idx < 0 || idx > this.strings.length) throw new Error('Invalid Spine 3.8 string table reference')
     return idx === 0 ? null : this.strings[idx - 1]
   }
   floats(n, scale = 1) {
+    if (n < 0 || n > (this.b.length - this.i) / 4) throw new Error('Invalid Spine 3.8 float array size')
     const a = new Array(n)
     if (scale === 1) for (let i = 0; i < n; i++) a[i] = this.float()
     else for (let i = 0; i < n; i++) a[i] = this.float() * scale
@@ -81,6 +67,7 @@ class Reader {
   }
   shorts() {
     const n = this.int()
+    if (n < 0 || n > (this.b.length - this.i) / 2) throw new Error('Invalid Spine 3.8 index array size')
     const a = new Array(n)
     for (let i = 0; i < n; i++) a[i] = this.short()
     return a
@@ -94,7 +81,7 @@ function colorHex(rgba) {
 }
 function rgbHex(rgb) {
   const v = rgb >>> 0
-  return [((v >>> 24) & 0xff), ((v >>> 16) & 0xff), ((v >>> 8) & 0xff)].map((x) => x.toString(16).padStart(2, '0')).join('')
+  return [((v >>> 16) & 0xff), ((v >>> 8) & 0xff), (v & 0xff)].map((x) => x.toString(16).padStart(2, '0')).join('')
 }
 
 function readCurve(r, key) {
@@ -125,13 +112,27 @@ function readVertices(r, count, scale) {
  * @returns {{doc:object, warnings:string[], version:string}}
  */
 export function parseSkel(bytes, opts = {}) {
-  if (opts.little != null) return parseSkelOnce(bytes, { ...opts, little: opts.little })
-  // 自动判定：先按常规小端试，结构校验不过再换大端重试（有些转换工具会写成大端）
-  const first = parseSkelOnce(bytes, { ...opts, little: true })
-  if (validateDoc(first.doc)) return first
-  const second = parseSkelOnce(bytes, { ...opts, little: false })
-  if (validateDoc(second.doc)) return second
-  return first
+  const modern = readSkel4Version(bytes)
+  if (modern) return parseSkel4(bytes, opts)
+  if (opts.little != null) return parseSkelOnce(bytes, opts)
+  // Spine writes big-endian floats. A few external converters use little-endian.
+  // Try the latter only when the standard decode fails or leaves suspicious float patterns.
+  let standard, standardError
+  try {
+    standard = decodeLegacySkel(bytes, { ...opts, little: false })
+    if (!validateDoc(standard.result.doc)) throw new Error('Invalid Spine 3.8 skeleton data')
+    if (!standard.unusualFloats) return standard.result
+  } catch (error) {
+    standard = null
+    standardError = error
+  }
+  try {
+    const alternative = decodeLegacySkel(bytes, { ...opts, little: true })
+    if (validateDoc(alternative.result.doc) &&
+        (!standard || alternative.unusualFloats < standard.unusualFloats)) return alternative.result
+  } catch { /* Retain the standard reader's error when neither layout succeeds. */ }
+  if (standard) return standard.result
+  throw standardError
 }
 
 function validateDoc(doc) {
@@ -171,16 +172,22 @@ function validateDoc(doc) {
 }
 
 export function parseSkelOnce(bytes, opts = {}) {
+  return decodeLegacySkel(bytes, opts).result
+}
+
+function decodeLegacySkel(bytes, opts) {
   const r = new Reader(bytes)
-  if (opts.little != null) r.little = opts.little
+  r.little = opts.little === true
   const scale = opts.scale == null ? 1 : opts.scale
   const warnings = []
   const doc = {
     skeleton: {}, bones: [], slots: [], skins: [], animations: {}, events: {}, ik: [], transform: [], path: [],
   }
   doc.skeleton.hash = r.string() || ''
-  doc.skeleton.spine = r.string() || '3.8.75'
-  if (opts.little == null) r.detectEndian()
+  doc.skeleton.spine = r.string() || ''
+  if (!/^3\.8(?:\.\d+)?$/.test(doc.skeleton.spine)) {
+    throw new Error(doc.skeleton.spine ? 'Unsupported Spine .skel: ' + doc.skeleton.spine : 'Unrecognized Spine .skel header')
+  }
   doc.skeleton.x = r.float()
   doc.skeleton.y = r.float()
   doc.skeleton.width = r.float()
@@ -328,9 +335,10 @@ export function parseSkelOnce(bytes, opts = {}) {
       for (let k = 0; k < attN; k++) {
         const attName = r.stringRef()
         const at = readAttachment(attName)
-        if (at && slotName) {
-          skin.attachments[slotName] = skin.attachments[slotName] || {}
-          skin.attachments[slotName][at.name] = at
+        if (at && slotName && attName) {
+          skin.attachments[slotName] = skin.attachments[slotName] || Object.create(null)
+          skin.attachments[slotName][attName] = at
+          if (at.type === 'linkedmesh') linked.push({ attachment: at, slot: slotName })
         }
       }
     }
@@ -398,7 +406,9 @@ export function parseSkelOnce(bytes, opts = {}) {
       let width = 0, height = 0
       if (nonessential) { width = r.float() * scale; height = r.float() * scale }
       const a = { type: 'linkedmesh', name, path: path || name, parent, skin: skinName || undefined, deform: inheritDeform !== false }
-      linked.push(a)
+      if (color !== 'ffffffff') a.color = color
+      if (width) a.width = width
+      if (height) a.height = height
       return a
     }
     if (typeIndex === 4) {
@@ -430,8 +440,7 @@ export function parseSkelOnce(bytes, opts = {}) {
       if (color && color !== 'ffffffff') a.color = color
       return a
     }
-    warnings.push(`未知附件类型 ${typeIndex}（${name}），已跳过`)
-    return null
+    throw new Error(`Unknown Spine 3.8 attachment type ${typeIndex} (${name})`)
   }
 
   const defaultSkin = readSkin(true)
@@ -443,15 +452,11 @@ export function parseSkelOnce(bytes, opts = {}) {
   }
 
   // linkedmesh：复制父网格的 uvs/vertices/triangles（OSSA 渲染按 mesh 处理）
-  for (const lm of linked) {
-    const skin = lm.skin ? doc.skins.find((s) => s.name === lm.skin) : doc.skins[0]
-    const parentName = lm.parent
-    let parent = null
-    if (skin) for (const slotName of Object.keys(skin.attachments)) {
-      const m = skin.attachments[slotName]
-      if (m[parentName]) { parent = m[parentName]; break }
-    }
-    if (!parent) { warnings.push(`linkedmesh ${lm.name} 找不到父网格 ${parentName}`); continue }
+  const skinsByName = new Map(doc.skins.map((skin) => [skin.name, skin]))
+  for (const { attachment: lm, slot } of linked) {
+    const skin = skinsByName.get(lm.skin || 'default')
+    const parent = skin?.attachments[slot]?.[lm.parent]
+    if (!parent) { warnings.push(`linkedmesh ${lm.name} 找不到父网格 ${lm.parent}`); continue }
     lm.uvs = parent.uvs ? parent.uvs.slice() : []
     lm.triangles = parent.triangles ? parent.triangles.slice() : []
     lm.vertices = parent.vertices ? parent.vertices.slice() : []
@@ -462,9 +467,11 @@ export function parseSkelOnce(bytes, opts = {}) {
   }
 
   // 事件
+  const eventNames = []
   const eventN = r.int()
   for (let i = 0; i < eventN; i++) {
     const name = r.stringRef()
+    eventNames.push(name)
     const iv = r.int()
     const e = { name, int: zigzag(iv), float: r.float(), string: r.string() }
     const audio = r.string()
@@ -492,12 +499,12 @@ export function parseSkelOnce(bytes, opts = {}) {
       for (let k = 0; k < n; k++) {
         const type = r.byte()
         const frameCount = r.int()
-        if (!slotName) { skipFrames(type, frameCount); continue }
+        if (!slotName) throw new Error('Invalid Spine 3.8 slot timeline target')
         if (type === 0) {
           const keys = []
           for (let f = 0; f < frameCount; f++) {
             const time = r.float(); const att = r.stringRef()
-            keys.push({ time, name: att || '' })
+            keys.push({ time, name: att })
             duration = Math.max(duration, time)
           }
           anim.slots[slotName] = anim.slots[slotName] || {}
@@ -523,7 +530,7 @@ export function parseSkelOnce(bytes, opts = {}) {
           anim.slots[slotName] = anim.slots[slotName] || {}
           anim.slots[slotName].twoColor = keys
         } else {
-          skipFrames(type, frameCount, true)
+          throw new Error(`Unknown Spine 3.8 slot timeline ${type}`)
         }
       }
     }
@@ -537,7 +544,7 @@ export function parseSkelOnce(bytes, opts = {}) {
       for (let k = 0; k < n; k++) {
         const type = r.byte()
         const frameCount = r.int()
-        if (!boneName) { skipFrames(type, frameCount); continue }
+        if (!boneName || type < 0 || type > 3) throw new Error('Invalid Spine 3.8 bone timeline')
         const track = type === 0 ? 'rotate' : type === 1 ? 'translate' : type === 2 ? 'scale' : 'shear'
         const keys = []
         for (let f = 0; f < frameCount; f++) {
@@ -596,7 +603,8 @@ export function parseSkelOnce(bytes, opts = {}) {
         const keys = []
         if (type === 0 || type === 1) {
           for (let f = 0; f < frameCount; f++) {
-            const key = { time: r.float(), value: r.float() * scale }
+            const isDistance = type === 0 ? c?.positionMode === 'fixed' : c?.spacingMode !== 'percent'
+            const key = { time: r.float(), value: r.float() * (isDistance ? scale : 1) }
             if (f < frameCount - 1) readCurve(r, key)
             keys.push(key); duration = Math.max(duration, key.time)
           }
@@ -633,8 +641,6 @@ export function parseSkelOnce(bytes, opts = {}) {
         for (let a = 0; a < attN; a++) {
           const attName = r.stringRef()
           const att = skin && skin.attachments[slotName] && skin.attachments[slotName][attName]
-          const weighted = att && att.bones
-          const baseLen = att ? (weighted ? (att.vertices.length / 3) * 2 : att.vertices.length) : 0
           const frameCount = r.int()
           const keys = []
           for (let f = 0; f < frameCount; f++) {
@@ -645,13 +651,8 @@ export function parseSkelOnce(bytes, opts = {}) {
               key.vertices = null
             } else {
               const start = r.int()
-              const vals = r.floats(end, scale)
               key.offset = start
-              key.vertices = vals
-              if (!weighted && att) {
-                // 非加权：值本身是绝对顶点，转成相对 setup 的偏移
-                for (let v = 0; v < vals.length; v++) vals[v] -= att.vertices[start + v] || 0
-              }
+              key.vertices = r.floats(end, scale)
             }
             if (f < frameCount - 1) readCurve(r, key)
             keys.push(key)
@@ -670,13 +671,17 @@ export function parseSkelOnce(bytes, opts = {}) {
     // 绘制顺序
     const drawOrderCount = r.int()
     if (drawOrderCount > 0) {
-      const slotCount = doc.slots.length
       const keys = []
       for (let i = 0; i < drawOrderCount; i++) {
         const time = r.float()
         const offsetCount = r.int()
         const offsets = []
-        for (let k = 0; k < offsetCount; k++) offsets.push({ slot: r.int(), offset: r.int() })
+        for (let k = 0; k < offsetCount; k++) {
+          const index = r.int()
+          const offset = r.int()
+          if (!doc.slots[index]) throw new Error('Invalid Spine 3.8 draw order slot')
+          offsets.push({ slot: doc.slots[index].name, offset })
+        }
         keys.push({ time, offsets })
         duration = Math.max(duration, time)
       }
@@ -689,7 +694,7 @@ export function parseSkelOnce(bytes, opts = {}) {
       for (let i = 0; i < eventCount; i++) {
         const time = r.float()
         const evIndex = r.int()
-        const evName = doc.events[Object.keys(doc.events)[evIndex]] ? Object.keys(doc.events)[evIndex] : null
+        const evName = eventNames[evIndex]
         const e = { time, name: evName || ('event' + evIndex) }
         e.int = zigzag(r.int())
         e.float = r.float()
@@ -705,18 +710,8 @@ export function parseSkelOnce(bytes, opts = {}) {
     return anim
   }
 
-  function skipFrames(type, count, hasCurve = true) {
-    // 无法识别的时间轴：按已知帧结构跳过（避免整份文件解析失败）
-    for (let f = 0; f < count; f++) {
-      r.float()
-      if (type === 0) r.float()
-      else if (type === 1 || type === 2) { r.float(); r.float() }
-      r.short(); r.short()
-      if (hasCurve && f < count - 1) { const t = r.byte(); if (t === 2) { r.float(); r.float(); r.float(); r.float() } }
-    }
-  }
-
-  return { doc, warnings, version: doc.skeleton.spine }
+  if (r.i !== r.b.length) throw new Error(`Spine 3.8 data ended at ${r.i} of ${r.b.length} bytes`)
+  return { result: { doc, warnings, version: doc.skeleton.spine }, unusualFloats: r.unusualFloats }
 }
 
 function setVerts(att, v) {
@@ -724,5 +719,4 @@ function setVerts(att, v) {
   else att.vertices = v.vertices
 }
 
-function valueOfInt(r) { return r.int() }
 function zigzag(v) { return (v >>> 1) ^ -(v & 1) }

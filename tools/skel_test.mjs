@@ -83,17 +83,21 @@ if (!has) {
   assert.equal(Object.keys(back.animations).length, Object.keys(doc.animations).length)
   ok('serializeDoc / normalizeDoc 往返')
 
-  // 6) 端序自动判定：强制小端会把顶点权重读成噪声，自动模式能回落大端
-  const bad = parseSkel(bytes, { little: true })
+  // 6) 强制错误字节序会被拒绝，或读出与真实几何不符的顶点。
+  let bad
+  try { bad = parseSkel(bytes, { little: true }) }
+  catch (error) { assert.match(error.message, /Invalid Spine 3.8 float/) }
   const firstMesh = (d) => {
     for (const skin of d.skins) for (const m of Object.values(skin.attachments)) for (const a of Object.values(m)) if (a.type === 'mesh' && a.bones) return a
     return null
   }
-  const bm = firstMesh(bad.doc)
-  assert.ok(bm && (!Number.isFinite(bm.vertices[0]) || Math.abs(bm.vertices[0]) > 1e6), '强制小端应读出非物理的顶点值')
+  if (bad) {
+    const bm = firstMesh(bad.doc)
+    assert.ok(bm && (!Number.isFinite(bm.vertices[0]) || Math.abs(bm.vertices[0]) > 1e6), '强制小端应读出非物理的顶点值')
+  }
   const gm = firstMesh(doc)
   assert.ok(gm && Math.abs(gm.vertices[0]) < 1e6, '自动判定后顶点坐标应正常')
-  ok('端序自动判定（大端回落）')
+  ok('端序自动判定（标准大端）')
 
   // 7) 批量语料：抽 40 个工程全部可解析且不自相矛盾
   const files = []

@@ -1,5 +1,7 @@
 // 骨匠 OSSA — WebGL2 渲染器：区域/网格/蒙皮变形/裁剪/混合模式
 import { parseColor, triangulate } from '../core/math.js'
+import { sampleParticles } from '../core/particles.js'
+import { particleSprite } from './particle-sprites.js'
 
 const VERT = `#version 300 es
 in vec2 a_pos;
@@ -18,11 +20,13 @@ const FRAG = `#version 300 es
 precision mediump float;
 uniform sampler2D u_tex;
 uniform vec3 u_dark;
+uniform bool u_pagePma;
 in highp vec2 v_uv;
 in vec4 v_color;
 out vec4 outColor;
 void main() {
   vec4 t = texture(u_tex, v_uv);
+  if (u_pagePma) t.rgb = t.a > 0.0 ? clamp(t.rgb / t.a, 0.0, 1.0) : vec3(0.0);
   // 单色（dark=0）时退化为乘法着色；双色染色把透明区域往 dark 拉，与 Spine 的 two-color tint 观感一致
   outColor = vec4(t.rgb * v_color.rgb + u_dark * (1.0 - t.a), t.a * v_color.a);
 }`
@@ -98,6 +102,7 @@ export class Renderer {
       proj: gl.getUniformLocation(this.prog, 'u_proj'),
       tex: gl.getUniformLocation(this.prog, 'u_tex'),
       dark: gl.getUniformLocation(this.prog, 'u_dark'),
+      pagePma: gl.getUniformLocation(this.prog, 'u_pagePma'),
     }
     this.textures = new Map()
     this.checkerBackgrounds = new Map()
@@ -218,7 +223,7 @@ export class Renderer {
       img = page && page.image
       if (page && page.filter) filter = String(page.filter).split(',')[0]
     } else {
-      key = 'img:' + entry.name
+      key = (entry.particleMask?'mask:':'img:') + entry.name
       img = entry.image
     }
     if (!img) return this.whiteTex
@@ -295,6 +300,7 @@ export class Renderer {
     this.curTex = null
     this.curBlend = 'normal'
     this.curDark = [0, 0, 0]
+    this.curPagePma = false
   }
 
   _setBlend(blend) {
@@ -377,6 +383,7 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.curTex || this.whiteTex)
     const d = this.curDark || [0, 0, 0]
     gl.uniform3f(this.uniforms.dark, d[0], d[1], d[2])
+    gl.uniform1i(this.uniforms.pagePma, this.curPagePma ? 1 : 0)
     gl.drawElements(gl.TRIANGLES, this.icount, gl.UNSIGNED_INT, 0)
     gl.bindVertexArray(null)
     this.stats.drawCalls++
@@ -385,19 +392,20 @@ export class Renderer {
     this.icount = 0
   }
 
-  setState(tex, blend, dark) {
+  setState(tex, blend, dark, pagePma = false) {
     const d = dark || null
     const sameDark = (a, b) => {
       if (!a && !b) return true
       if (!a || !b) return false
       return Math.abs(a[0] - b[0]) < 1e-4 && Math.abs(a[1] - b[1]) < 1e-4 && Math.abs(a[2] - b[2]) < 1e-4
     }
-    if (tex === this.curTex && blend === this.curBlend && sameDark(d, this.curDark)) return
+    if (tex === this.curTex && blend === this.curBlend && pagePma === this.curPagePma && sameDark(d, this.curDark)) return
     this.flush()
     if (blend !== this.curBlend) this._setBlend(blend)
     this.curTex = tex
     this.curBlend = blend
     this.curDark = d ? [d[0], d[1], d[2]] : [0, 0, 0]
+    this.curPagePma = pagePma
   }
 
   pushVertex(x, y, u, v, c) {
@@ -428,6 +436,28 @@ export class Renderer {
     return assets.resolve(att.path || att.__name || '')
   }
 
+  drawParticles({emitter:p,particles}, assets) {
+    const entry=p.image && (assets?.images?.get(p.image)||assets?.resolve(p.image))
+    const image=entry?.kind!=='region' && entry?.image ? entry : particleSprite(p.shape)
+    const aspect=image.image.width/Math.max(1,image.image.height)
+    const blend=p.blend==='additive'?'additive':'normal'
+    this.setState(this.textureFor(image,assets),blend)
+    this.flush()
+    // Separate alpha avoids squaring smooth falloffs on transparent video/PNG layers.
+    if(!this.opaqueBackground) this.gl.blendFuncSeparate(...BLEND[blend],this.gl.ONE,this.gl.ONE_MINUS_SRC_ALPHA)
+    for(const point of particles){
+      const {x,y,size,angle}=point
+      const c=Math.cos(angle),s=Math.sin(angle),base=this.vcount
+      for(const [u,v] of REGION_UVS){
+        const dx=(u-.5)*size*Math.min(1,aspect),dy=(.5-v)*size*Math.min(1,1/aspect)
+        this.pushVertex(x+dx*c-dy*s,y+dx*s+dy*c,u,v,point)
+      }
+      for(const i of [0,1,2,2,3,0])this.pushIndex(base+i)
+    }
+    this.flush()
+    if(!this.opaqueBackground)this._setBlend(blend)
+  }
+
   // ---------------------------------------------------------------- 主绘制
   drawSkeleton(skel, assets, opts = {}) {
     const gl = this.gl
@@ -435,96 +465,108 @@ export class Renderer {
     const hidden = opts.hidden || null
     const clips = []
     const order = skel.drawOrder || []
+    const fx = showImages ? sampleParticles(skel,opts.particles) : []
+    this.stats.particles=0
+    const layers=new Map()
+    for(const group of fx){
+      this.stats.particles+=group.particles.length
+      const p=group.emitter
+      const layer=p.layer==='slot'&&skel.slotByName.has(p.slot)?p.slot:p.layer==='behind'?-1:-2
+      if(!layers.has(layer))layers.set(layer,[])
+      layers.get(layer).push(group)
+    }
+    for(const group of layers.get(-1)||[])this.drawParticles(group,assets)
     for (let di = 0; di < order.length; di++) {
       const slot = skel.slots[order[di]]
       if (!slot) continue
-      if (hidden && hidden.has(slot.name)) continue
-      const att = skel.currentAttachment(slot)
+      const att = hidden?.has(slot.name) ? null : skel.currentAttachment(slot)
       if (showImages && att && att.type === 'clipping') {
         this.flush()
         const endSlot = att.end ? skel.slotByName.get(att.end) : null
-        const level = clips.length + 1
-        clips.push({ level, endIndex: endSlot ? endSlot.index : -1, slot, att })
-        this.stencilMaskPass(level, 'incr', skel, slot, att)
-        this.applyStencilClip(level)
+        let bit=1
+        while(clips.some(c=>c.bit===bit)) bit<<=1
+        if(bit>128) throw new Error('同时裁剪的蒙版超过 8 层')
+        clips.push({ bit, endIndex: endSlot ? endSlot.index : -1, inverse:!!att.inverse })
+        this.stencilMaskPass(bit, skel, slot, att)
+        this.applyStencilClip(clips)
       }
       if (showImages && att && att.type !== 'clipping') {
         this.drawAttachment(skel, slot, att, assets, opts)
       }
+      if(layers.has(slot.name))for(const group of layers.get(slot.name))this.drawParticles(group,assets)
       // Spine 语义：裁剪范围含 end 槽本身，所以在画完 end 槽之后再收栈
-      while (clips.length && clips[clips.length - 1].endIndex === slot.index) {
-        this.closeStencilClip(clips.pop(), skel)
+      for(let i=clips.length-1;i>=0;i--) if(clips[i].endIndex===slot.index) {
+        this.flush()
+        clips.splice(i,1)
+        this.applyStencilClip(clips)
       }
     }
     // 未指定 end 的裁剪：关闭到帧尾
-    while (clips.length) this.closeStencilClip(clips.pop(), skel)
     this.flush()
+    gl.stencilMask(0xff)
     gl.disable(gl.STENCIL_TEST)
+    for(const group of layers.get(-2)||[])this.drawParticles(group,assets)
   }
 
   /** 写/擦模板缓冲：掩膜几何必须立刻 flush，不能混进正常绘制批次 */
-  stencilMaskPass(ref, op, skel, slot, att) {
+  stencilMaskPass(bit, skel, slot, att) {
     const gl = this.gl
     gl.enable(gl.STENCIL_TEST)
-    gl.stencilMask(0xff)
+    gl.stencilMask(bit)
+    gl.clear(gl.STENCIL_BUFFER_BIT)
     gl.colorMask(false, false, false, false)
-    gl.stencilOp(gl.KEEP, gl.KEEP, op === 'incr' ? gl.INCR : gl.DECR)
-    gl.stencilFunc(gl.ALWAYS, 0, 0xff)
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE)
+    gl.stencilFunc(gl.ALWAYS, bit, bit)
     // 裁剪框如果是网格，必须带上当前变形，否则蒙版不跟着网格动
     const deform = slot.deform && slot.deform.attName === slot.attachmentName ? slot.deform.data : null
     this.pushPolygon(skel, slot, att, deform, 1, 1, 1, 1)
     this.flush()
   }
 
-  applyStencilClip(level) {
-    const gl = this.gl
-    gl.colorMask(true, true, true, true)
+  applyStencilClip(clips) {
+    const gl=this.gl
+    gl.colorMask(true,true,true,true)
     gl.stencilMask(0xff)
-    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
-    gl.stencilFunc(gl.EQUAL, level, 0xff)
-  }
-
-  closeStencilClip(c, skel) {
-    const gl = this.gl
-    if (!c) return
-    this.flush()
-    this.stencilMaskPass(c.level, 'decr', skel, c.slot, c.att)
-    if (c.level - 1 <= 0) {
-      gl.colorMask(true, true, true, true)
-      gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP)
-      gl.stencilFunc(gl.ALWAYS, 0, 0xff)
-      gl.disable(gl.STENCIL_TEST)
-    } else {
-      this.applyStencilClip(c.level - 1)
-    }
+    gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP)
+    let mask=0, match=0
+    for(const c of clips) {mask|=c.bit; if(!c.inverse) match|=c.bit}
+    gl.stencilFunc(gl.EQUAL,match,mask)
+    if(!mask) gl.disable(gl.STENCIL_TEST)
   }
 
   drawAttachment(skel, slot, att, assets, opts = {}) {
-    const color = slot.color || this.white
+    const light = slot.color || this.white
+    const tint = att.color ? parseColor(att.color) : null
+    const color = tint ? { r: light.r * tint.r, g: light.g * tint.g, b: light.b * tint.b, a: light.a * tint.a } : light
     if (color.a <= 0.0001) return
     const entry = this.entryFor(att, assets)
-    const tex = entry ? this.textureFor(entry, assets) : this.missingTex
-    // 双色染色：slot.dark 存在时把暗部推向 dark 色（Spine two-color tint）
-    this.setState(tex, slot.blend || 'normal', slot.dark ? [slot.dark.r, slot.dark.g, slot.dark.b] : null)
+    const region = entry?.kind === 'region' ? entry.region : null
+    const page = region ? assets.pages.get(region.page) : null
+    const tex = entry && (!region || page?.image) ? this.textureFor(entry, assets) : this.missingTex
+    // Keep the renderer's straight-alpha blend pipeline for both atlas encodings.
+    this.setState(tex, slot.blend || 'normal', slot.dark ? [slot.dark.r, slot.dark.g, slot.dark.b] : null, !!(page?.image && page.pma))
     const deform = slot.deform && slot.deform.attName === slot.attachmentName ? slot.deform.data : null
     // 少数第三方管线导出的网格 uv 与图像行序相反，可在项目里开启上下镜像
     const meshFlipV = opts.meshFlipV === true
 
     if (att.type === 'region' || !att.type) {
       const verts = skel.computeWorldVertices(slot, att, null)
-      const region = entry && entry.kind === 'region' ? entry.region : null
-      const page = region ? assets.pages.get(region.page) : null
       const base = this.vcount
+      const packed = region && page?.image && region.originalWidth > 0 && region.originalHeight > 0
       for (let i = 0; i < 4; i++) {
-        // 纯图片附件也必须用 REGION_UVS（与图集区域同一套角点映射）；
-        // 旧代码用另一套手写下标，导致图片整体旋转 90°。
-        let u = REGION_UVS[i][0]
-        let v = REGION_UVS[i][1]
-        if (region && page) {
-          const uvv = regionUV(region, page.width, page.height, REGION_UVS[i][0], REGION_UVS[i][1])
-          u = uvv[0]; v = uvv[1]
+        let [u, v] = REGION_UVS[i]
+        let x = verts[i * 2], y = verts[i * 2 + 1]
+        if (packed) {
+          // Atlas trim changes the quad as well as its UVs. Sampling the full
+          // original rectangle would read beyond the packed image.
+          const rx = (region.offsetX + u * region.width) / region.originalWidth
+          const ry = (region.originalHeight - region.offsetY - region.height + v * region.height) / region.originalHeight
+          x = verts[2] + (verts[4] - verts[2]) * rx + (verts[0] - verts[2]) * ry
+          y = verts[3] + (verts[5] - verts[3]) * rx + (verts[1] - verts[3]) * ry
+          const uv = regionUV(region, page.width, page.height, rx, ry)
+          u = uv[0]; v = uv[1]
         }
-        this.pushVertex(verts[i * 2], verts[i * 2 + 1], u, v, color)
+        this.pushVertex(x, y, u, v, color)
       }
       this.pushIndex(base); this.pushIndex(base + 1); this.pushIndex(base + 2)
       this.pushIndex(base + 2); this.pushIndex(base + 3); this.pushIndex(base)
@@ -533,13 +575,11 @@ export class Renderer {
     if (att.type === 'mesh' || att.type === 'linkedmesh') {
       const verts = skel.computeMeshVertices(slot, att, deform)
       if (!verts || !att.triangles) return
-      const region = entry && entry.kind === 'region' ? entry.region : null
-      const page = region ? assets.pages.get(region.page) : null
       const uvs = att.uvs || []
       const base = this.vcount
       for (let i = 0, n = verts.length / 2; i < n; i++) {
         let u = uvs[i * 2] || 0, v = uvs[i * 2 + 1] || 0
-        if (region && page) {
+        if (region && page?.image) {
           const uvv = regionUV(region, page.width, page.height, u, v)
           u = uvv[0]
           // 整页垂直镜像（Unity 纹理自下而上），只对网格生效
@@ -556,18 +596,9 @@ export class Renderer {
   /** 多边形（bbox/path/clipping）填充，用于裁剪蒙版 */
   pushPolygon(skel, slot, att, deform, r, g, b, a, alreadyPushed = false) {
     if (!att) return
-    let verts = null
-    if (att.type === 'mesh' || att.type === 'linkedmesh') verts = skel.computeMeshVertices(slot, att, deform)
-    else if (att.type === 'region' || !att.type) verts = skel.computeWorldVertices(slot, att, null)
-    else {
-      const src = att.vertices || []
-      const bone = slot.bone.world
-      verts = new Float32Array(src.length)
-      for (let i = 0; i < src.length; i += 2) {
-        verts[i] = bone.a * src[i] + bone.b * src[i + 1] + bone.x
-        verts[i + 1] = bone.c * src[i] + bone.d * src[i + 1] + bone.y
-      }
-    }
+    const verts = att.type === 'region' || !att.type
+      ? skel.computeWorldVertices(slot, att, null)
+      : skel.computeMeshVertices(slot, att, deform)
     if (!verts) return
     let tris = att.triangles
     if (!tris || att.type === 'clipping' || att.type === 'boundingbox' || att.type === 'path') {

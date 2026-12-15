@@ -1,0 +1,79 @@
+#hierarchy-panel .panel-head:has(#btn-skin-compose:not([hidden])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+#hierarchy-panel .panel-head:has(#btn-skin-compose:not([hidden])) .spacer {
+  display: none;
+}
+
+#hierarchy-panel .panel-head:has(#btn-skin-compose:not([hidden])) #hier-add {
+  grid-area: 1 / 2;
+}
+
+#hierarchy-panel .panel-head:has(#btn-skin-compose:not([hidden])) #skin-select {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+#btn-skin-compose {
+  padding-inline: 6px;
+}
+
+.skin-compose {
+  display: grid;
+  gap: 12px;
+}
+
+.skin-compose-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 12px 9px;
+}
+
+.skin-compose-mode label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.skin-compose-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.skin-compose-row {
+  display: grid;
+  grid-template-columns: minmax(6em, 26%) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.skin-compose-row span {
+  overflow-wrap: anywhere;
+}
+
+.skin-compose-row select {
+  width: 100%;
+}
+
+.skin-compose-row[hidden],
+.skin-compose-grid[hidden] {
+  display: none;
+}
+
+#skin-compose-status:empty {
+  display: none;
+}
+
+@media (max-width: 410px) {
+  .skin-compose-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

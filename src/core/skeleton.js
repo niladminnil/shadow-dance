@@ -1,10 +1,15 @@
 // 骨匠 OSSA — 骨骼运行时（数据模型 = Spine JSON 结构）
 // 支持：骨骼/插槽/皮肤/区域/网格/权重/变形/裁剪、IK/变换约束、动画采样
-import { DEG, RAD, cosD, sinD, atan2D, clamp, lerp, parseColor, applyCurve, locateKey } from './math.js'
+import { DEG, RAD, cosD, sinD, atan2D, clamp, lerp, normalizeAngle, parseColor, applyCurve, curveFn, locateKey } from './math.js'
+import { animationDuration } from './spine.js'
+import { sampleParticles } from './particles.js'
+import { applyControls, applyDynamics } from './motion.js'
+import { mapTransform, applySlider, spineBezier } from './spine43.js'
 
 export const TIMELINE_LABEL = {
   rotate: '旋转', translate: '平移', scale: '缩放', shear: '剪切',
-  attachment: '附件', color: '颜色', twoColor: '双色',
+  attachment: '附件', color: '颜色', twoColor: '双色', rgb: '颜色', rgb2: '双色', alpha: '透明度',
+  translatex: '平移 X', translatey: '平移 Y', scalex: '缩放 X', scaley: '缩放 Y', shearx: '剪切 X', sheary: '剪切 Y', inherit: '继承',
   deform: '变形', drawOrder: '绘制顺序', events: '事件', ik: 'IK', transform: '变换',
 }
 
@@ -20,6 +25,101 @@ function sortedKeys(keys) {
 }
 
 function keyTime(k) { return k.time == null ? 0 : k.time }
+
+function keyed(keys, time) {
+  // JSON decimal times and their SKEL float32 counterparts differ by a
+  // fraction of one tick. Snap only to the very next matching key.
+  if (!Array.isArray(keys) || !keys.length) return null
+  const first=keyTime(keys[0])
+  if (time<first && Math.fround(first)!==time) return null
+  const loc=locateKey(keys,time)
+  return loc.k1 && Math.fround(keyTime(loc.k1))===time ? locateKey(keys,keyTime(loc.k1)) : loc
+}
+
+function sampleValue({ k0, k1 }, channel, time, start, end, useSpine=true) {
+  if (!k1) return start
+  const span = keyTime(k1) - keyTime(k0)
+  if (span <= 0) return start
+  const progress = clamp((time - keyTime(k0)) / span, 0, 1)
+  if (k0.curve === 'inverse-stepped') return progress > 0 ? end : start
+  const handles = k0.curve == null ? k0.curveAbsolute?.[channel] : null
+  if (Array.isArray(handles) && handles.length === 4) {
+    if (useSpine) return spineBezier(time,keyTime(k0),keyTime(k1),start,end,handles)
+    const [time1, value1, time2, value2] = handles
+    // Cubic time and value are independent. The value can leave and return to
+    // the same endpoint, which a normalized progress curve cannot represent.
+    const t = curveFn((time1 - keyTime(k0)) / span, 1 / 3,
+      (time2 - keyTime(k0)) / span, 2 / 3)(progress)
+    const u = 1 - t
+    return u ** 3 * start + 3 * u * u * t * value1 + 3 * u * t * t * value2 + t ** 3 * end
+  }
+  if (useSpine && Array.isArray(k0.curve) && k0.curve.length===4 && typeof k0.curve[0]==='number') {
+    return lerp(start,end,spineBezier(progress,0,1,0,1,k0.curve))
+  }
+  return lerp(start, end, applyCurve(k0, channel, progress))
+}
+
+function sampleFields(keys, time, fields) {
+  const key = keyed(keys, time)
+  if (!key) return null
+  return fields.map((read, channel) => sampleValue(key, channel, time, read(key.k0), read(key.k1 || key.k0)))
+}
+
+const fields = ['r', 'g', 'b', 'a']
+const modernTransform = [
+  (k) => k.mixRotate ?? k.rotateMix ?? 1,
+  (k) => k.mixX ?? k.translateMix ?? 1,
+  (k) => k.mixY ?? k.mixX ?? k.translateMix ?? 1,
+  (k) => k.mixScaleX ?? k.scaleMix ?? 1,
+  (k) => k.mixScaleY ?? k.mixScaleX ?? k.scaleMix ?? 1,
+  (k) => k.mixShearY ?? k.shearMix ?? 1,
+]
+const modernPath = modernTransform.slice(0, 3)
+
+function sampleSlotColor(slot, keys, time, light, dark, alpha) {
+  const key = keyed(keys, time)
+  if (!key) return
+  const firstLight = parseColor(key.k0[light] || 'ffffffff')
+  const lastLight = key.k1 ? parseColor(key.k1[light] || 'ffffffff') : firstLight
+  const lightChannels = alpha ? 4 : 3
+  for (let i = 0; i < lightChannels; i++) {
+    const field = fields[i]
+    slot.color[field] = sampleValue(key, i, time, firstLight[field], lastLight[field])
+  }
+  if (dark) {
+    const firstDark = parseColor(key.k0[dark] || '000000')
+    const lastDark = key.k1 ? parseColor(key.k1[dark] || '000000') : firstDark
+    slot.dark = { r: 0, g: 0, b: 0, a: 1 }
+    for (let i = 0; i < 3; i++) {
+      const field = fields[i]
+      slot.dark[field] = sampleValue(key, lightChannels + i, time, firstDark[field], lastDark[field])
+    }
+  }
+}
+
+function sequenceIndex(sequence, key, time) {
+  const count = sequence.count
+  if (!key) return clamp(sequence.setup ?? 0, 0, count - 1)
+  const index = key.index ?? 0
+  const elapsed = key.delay > 0 ? Math.floor((time - keyTime(key)) / key.delay + 1e-6) : 0
+  const next = index + elapsed
+  const cycle = (frame, length) => ((frame % length) + length) % length
+  const bounce = (frame) => {
+    if (count < 2) return 0
+    const period = 2 * count - 2
+    const n = cycle(frame, period)
+    return n < count ? n : period - n
+  }
+  switch (String(key.mode).toLowerCase()) {
+    case 'once': return clamp(next, 0, count - 1)
+    case 'loop': return cycle(next, count)
+    case 'pingpong': return bounce(next)
+    case 'oncereverse': return count - 1 - clamp(next, 0, count - 1)
+    case 'loopreverse': return count - 1 - cycle(next, count)
+    case 'pingpongreverse': return count - 1 - bounce(next)
+    default: return clamp(index, 0, count - 1)
+  }
+}
 
 // ------------------------------------------------------------------ Skeleton
 export class Skeleton {
@@ -40,7 +140,7 @@ export class Skeleton {
         parent: null,
         children: [],
         length: bd.length || 0,
-        transform: bd.transform || 'normal',
+        transform: String(bd.inherit || bd.transform || 'normal').toLowerCase(),
         skinRequired: !!bd.skin,
         data: bd,
         setup: {
@@ -55,6 +155,9 @@ export class Skeleton {
       }
       bones.push(b)
       byName.set(bd.name, b)
+    }
+    for (const b of bones) {
+      const bd = b.data
       if (bd.parent != null) {
         const p = byName.get(bd.parent)
         if (p) { b.parent = p; b.parentIndex = p.index; p.children.push(b.index) }
@@ -65,16 +168,18 @@ export class Skeleton {
     this.boneByName = byName
     // 拓扑序（父在前），用于世界变换；不改变骨骼数组下标（权重按原下标引用）
     this.updateOrder = []
-    const walk = (b, depth) => {
-      if (!b || b.__visited) return
-      b.__visited = true
-      b.depth = depth
+    const pending=bones.filter(b=>!b.parent).reverse()
+    while (pending.length) {
+      const b=pending.pop()
+      b.depth=b.parent ? b.parent.depth+1 : 0
       this.updateOrder.push(b.index)
-      for (const ci of b.children) walk(bones[ci], depth + 1)
+      for (let i=b.children.length-1;i>=0;i--) pending.push(bones[b.children[i]])
     }
-    for (const b of bones) if (!b.parent) walk(b, 0)
-    for (const b of bones) if (!b.__visited) walk(b, 0)
-    for (const b of bones) delete b.__visited
+    if (this.updateOrder.length!==bones.length) {
+      const error=new Error('骨骼父子引用形成循环，无法求值 '+bones.find(b=>b.depth==null)?.name)
+      error.code='BONE_CYCLE'
+      throw error
+    }
     this.computeSetupWorld()
 
     // 插槽
@@ -113,10 +218,10 @@ export class Skeleton {
       local: !!c.local, relative: !!c.relative,
       offsetRotation: c.rotation || 0, offsetX: c.x || 0, offsetY: c.y || 0,
       offsetScaleX: c.scaleX || 0, offsetScaleY: c.scaleY || 0, offsetShearY: c.shearY || 0,
-      rotateMix: c.rotateMix == null ? 1 : c.rotateMix,
-      translateMix: c.translateMix == null ? 1 : c.translateMix,
-      scaleMix: c.scaleMix == null ? 1 : c.scaleMix,
-      shearMix: c.shearMix == null ? 1 : c.shearMix,
+      rotateMix: modernTransform[0](c),
+      translateMix: modernTransform[1](c), translateMixY: modernTransform[2](c),
+      scaleMix: modernTransform[3](c), scaleMixY: modernTransform[4](c),
+      shearMix: modernTransform[5](c),
     }))
     this.paths = (doc.path || []).map((c, i) => ({
       kind: 'path', index: i, name: c.name, data: c, order: c.order || 0,
@@ -125,10 +230,15 @@ export class Skeleton {
       positionMode: c.positionMode || 'percent', spacingMode: c.spacingMode || 'length',
       rotateMode: c.rotateMode || 'tangent', offsetRotation: c.rotation || 0,
       position: c.position || 0, spacing: c.spacing || 0,
-      rotateMix: c.rotateMix == null ? 1 : c.rotateMix,
-      translateMix: c.translateMix == null ? 1 : c.translateMix,
+      rotateMix: modernPath[0](c),
+      translateMix: modernPath[1](c), translateMixY: modernPath[2](c),
     }))
-    this.constraints = [...this.iks, ...this.transforms, ...this.paths]
+    this.sliders = (doc.slider || []).map((c,index)=>({
+      kind:'slider', index, data:c, name:c.name, order:c.order || 0, bones:[], target:byName.get(c.bone),
+      mix:c.mix ?? 1, time:c.time ?? 0,
+    }))
+    this.sliderByName = new Map(this.sliders.map(c=>[c.name,c]))
+    this.constraints = [...this.iks, ...this.transforms, ...this.paths, ...this.sliders]
       .map((c, i) => { c.globalIndex = i; return c })
       .sort((a, b) => a.order - b.order || a.globalIndex - b.globalIndex)
     // 约束的 setup 值：每帧采样前必须还原，否则上一个动画的时间轴值会残留到下一个动画
@@ -136,24 +246,32 @@ export class Skeleton {
       c.setup = {
         mix: c.mix, softness: c.softness, bendPositive: c.bendPositive,
         compress: c.compress, stretch: c.stretch, uniform: c.uniform,
-        rotateMix: c.rotateMix, translateMix: c.translateMix,
-        scaleMix: c.scaleMix, shearMix: c.shearMix,
+        rotateMix: c.rotateMix, translateMix: c.translateMix, translateMixY: c.translateMixY,
+        scaleMix: c.scaleMix, scaleMixY: c.scaleMixY, shearMix: c.shearMix,
+        position: c.position, spacing: c.spacing, time:c.time,
       }
     }
     this.ikByName = new Map(this.iks.map((c) => [c.name, c]))
+    this.transformByName = new Map(this.transforms.map((c) => [c.name, c]))
+    this.pathByName = new Map(this.paths.map((c) => [c.name, c]))
 
     // 皮肤
     this.skins = new Map()
     this.skinOrder = []
+    this.skinMembership = new Map()
     for (const sk of doc.skins || []) {
       const m = new Map()
       for (const [slotName, atts] of Object.entries(sk.attachments || {})) m.set(slotName, atts)
       this.skins.set(sk.name, m)
       this.skinOrder.push(sk.name)
+      this.skinMembership.set(sk.name, {
+        bones: new Set(sk.bones || []), ik: new Set(sk.ik || []),
+        transform: new Set(sk.transform || []), path: new Set(sk.path || []), physics: new Set(sk.physics || []),
+        slider: new Set(sk.slider || []),
+      })
     }
     if (!this.skins.has('default')) { this.skins.set('default', new Map()); this.skinOrder.unshift('default') }
     this.defaultSkin = this.skins.get('default')
-    this.activeSkin = 'default'
 
     this.animations = doc.animations || {}
     this.animNames = Object.keys(this.animations)
@@ -164,12 +282,32 @@ export class Skeleton {
     this.time = 0
     this.animName = this.animNames[0] || null
     this.attachmentCache = new Map()
+    this.attachmentSource = new WeakMap()
+    this.setSkinLayers(['default'])
     this.resetPose()
+  }
+
+  get activeSkin() { return this.skinLayers.at(-1) }
+
+  set activeSkin(name) { this.setSkinLayers([name]) }
+
+  setSkinLayers(names) {
+    this.skinLayers = [...new Set((names || []).filter((name) => this.skins.has(name)))]
+    if (!this.skinLayers.length) this.skinLayers = ['default']
+    this.skinLookupOrder = [...new Set([...this.skinLayers].reverse().concat('default'))]
+    const membership = { bones: new Set(), ik: new Set(), transform: new Set(), path: new Set(), physics: new Set(), slider:new Set() }
+    for (const name of this.skinLayers) {
+      const selected = this.skinMembership.get(name)
+      if (!selected) continue
+      for (const kind of Object.keys(membership)) for (const item of selected[kind]) membership[kind].add(item)
+    }
+    this.activeSkinMembership = membership
+    this.attachmentCache.clear()
   }
 
   animDuration(name) {
     const a = this.animations[name || this.animName]
-    return a && a.duration ? a.duration : 0
+    return a ? animationDuration(a) : 0
   }
 
   /** setup 姿态的世界矩阵（权重绘制 / 顶点编辑用） */
@@ -202,17 +340,30 @@ export class Skeleton {
   }
 
   // ---------------------------------------------------------------- pose
-  resetPose() {
-    for (const b of this.bones) b.pose = { ...b.setup }
+  resetPose(update = true) {
+    const skinBones = this.activeSkinMembership.bones
+    for (const index of this.updateOrder) {
+      const b = this.bones[index]
+      b.pose = { ...b.setup, inherit: b.transform }
+      b.active = b.parent?.active !== false && (!b.skinRequired || skinBones.has(b.name))
+    }
+    if (skinBones.size) {
+      for (const name of skinBones) for (let bone = this.boneByName.get(name); bone; bone = bone.parent) bone.active = true
+      for (const index of this.updateOrder) {
+        const b = this.bones[index]
+        if (!b.skinRequired && b.parent?.active !== false) b.active = true
+      }
+    }
     for (const s of this.slots) {
       s.color = { ...s.setupColor }
       s.dark = s.data.dark ? parseColor(s.data.dark) : null
       s.deform = null
+      s.sequenceFrame = null
       s.attachmentName = s.data.attachment || null
     }
     for (const c of this.constraints) if (c.setup) Object.assign(c, c.setup)
     this.drawOrder = this.setupDrawOrder.slice()
-    this.updateWorldTransform()
+    if (update) this.updateWorldTransform()
   }
 
   updateBoneWorld(b) {
@@ -233,33 +384,44 @@ export class Skeleton {
       b.world.x = pa * pose.x + pb * pose.y + p.world.x
       b.world.y = pc * pose.x + pd * pose.y + p.world.y
       b.world.rot = p.world.rot + rotX
-      switch (b.transform) {
+      const inherit = pose.inherit || b.transform
+      switch (inherit) {
         case 'onlytranslation':
           b.world.a = la; b.world.b = lb; b.world.c = lc; b.world.d = ld
           b.world.rot = rotX
           break
         case 'norotationorreflection': {
-          const s = Math.abs(pa * pd - pb * pc) / (pa * pa + pc * pc || 1)
-          b.world.a = pa * s; b.world.b = -pc * s
-          b.world.c = pc * s; b.world.d = pa * s
-          b.world.rot = atan2D(pc, pa) + rotX
+          const sx = Math.hypot(pa, pc)
+          const heading = sx > 1e-8 ? Math.atan2(pc, pa) : Math.atan2(-pb, pd)
+          const sy = sx > 1e-8 ? Math.abs(pa * pd - pb * pc) / sx : Math.hypot(pb, pd)
+          const co = Math.cos(heading), si = Math.sin(heading)
+          const xx = sx * co * co + sy * si * si
+          const xy = (sx - sy) * si * co
+          const yy = sx * si * si + sy * co * co
+          b.world.a = xx * la + xy * lc; b.world.b = xx * lb + xy * ld
+          b.world.c = xy * la + yy * lc; b.world.d = xy * lb + yy * ld
           break
         }
         case 'noscale':
         case 'noscaleorreflection': {
-          const det = pa * pd - pb * pc
-          const sx = Math.sqrt(pa * pa + pc * pc) || 1
-          const sy = det / sx
-          const ra = pa / sx, rb = pb / sy, rc = pc / sx, rd = pd / sy
-          b.world.a = ra * la + rb * lc; b.world.b = ra * lb + rb * ld
-          b.world.c = rc * la + rd * lc; b.world.d = rc * lb + rd * ld
-          b.world.rot = atan2D(rc, ra) + rotX
+          const cos = cosD(pose.rotation), sin = sinD(pose.rotation)
+          const x = pa * cos + pb * sin, y = pc * cos + pd * sin
+          const length = Math.hypot(x, y)
+          const ax = length > 1e-8 ? x / length : cos
+          const ay = length > 1e-8 ? y / length : sin
+          const sign = inherit === 'noscale' && pa * pd - pb * pc < 0 ? -1 : 1
+          const bx = -ay * sign, by = ax * sign
+          b.world.a = (ax * cosD(pose.shearX) + bx * sinD(pose.shearX)) * pose.scaleX
+          b.world.b = (ax * cosD(pose.shearY + 90) + bx * sinD(pose.shearY + 90)) * pose.scaleY
+          b.world.c = (ay * cosD(pose.shearX) + by * sinD(pose.shearX)) * pose.scaleX
+          b.world.d = (ay * cosD(pose.shearY + 90) + by * sinD(pose.shearY + 90)) * pose.scaleY
           break
         }
         default:
           b.world.a = pa * la + pb * lc; b.world.b = pa * lb + pb * ld
           b.world.c = pc * la + pd * lc; b.world.d = pc * lb + pd * ld
       }
+      b.world.rot = atan2D(b.world.c, b.world.a)
     }
     // applied transform（近似分解，供 IK 使用）
     if (!p) {
@@ -282,9 +444,13 @@ export class Skeleton {
     // 做法：入场先存一份 pose，约束求解完再把 pose 还原，只把世界矩阵留给渲染。
     const saved = this.bones.map((b) => ({ ...b.pose }))
     for (const i of this.updateOrder) this.updateBoneWorld(this.bones[i])
+    const membership = this.activeSkinMembership
     for (const c of this.constraints) {
+      if (c.data.skin && !membership[c.kind].has(c.name)) continue
+      if (c.target?.active === false || c.target?.bone?.active === false || c.bones.some((bone) => !bone.active)) continue
       if (c.kind === 'ik') this.applyIk(c)
-      else if (c.kind === 'transform') this.applyTransform(c)
+      else if (c.kind === 'transform') c.data.properties ? mapTransform(this,c) : this.applyTransform(c)
+      else if (c.kind === 'slider') applySlider(this,c)
       else if (c.kind === 'path') this.applyPath(c)
     }
     if (this.constraints.length) {
@@ -308,16 +474,19 @@ export class Skeleton {
    * 附件 / 变形 / 绘制顺序由 alpha ≥ 0.5 的最上层决定。
    */
   applyAnimationLayers(layers) {
+    const active = layers.filter(l => l && (l.alpha ?? 1) > 0 && Object.hasOwn(this.animations, l.name))
+    if (active.length === 1 && (active[0].alpha ?? 1) >= 1) {
+      return this.applyAnimationAtTime(active[0].name, active[0].time || 0)
+    }
     const snaps = []
-    for (const l of layers) {
-      if (!l || !this.animations[l.name]) continue
-      this.applyAnimationAtTime(l.name, l.time || 0)
+    for (const l of active) {
+      this.applyAnimationAtTime(l.name, l.time || 0, false)
       snaps.push({
         alpha: clamp(l.alpha == null ? 1 : l.alpha, 0, 1),
         bones: this.bones.map((b) => ({ ...b.pose })),
         slots: this.slots.map((s) => ({
-          color: { ...s.color },
-          attachmentName: s.attachmentName,
+          color: { ...s.color }, dark: s.dark ? { ...s.dark } : null,
+          attachmentName: s.attachmentName, sequenceFrame: s.sequenceFrame,
           deform: s.deform ? { attName: s.deform.attName, data: s.deform.data } : null,
         })),
         drawOrder: this.drawOrder.slice(),
@@ -340,6 +509,7 @@ export class Skeleton {
         p.scaleY = lerp(p.scaleY, q.scaleY, a)
         p.shearX = lerp(p.shearX, q.shearX, a)
         p.shearY = lerp(p.shearY, q.shearY, a)
+        if (a >= 0.5) p.inherit = q.inherit
       }
       for (let i = 0; i < this.slots.length; i++) {
         const slot = this.slots[i]
@@ -351,11 +521,14 @@ export class Skeleton {
         if (a >= 0.5) {
           slot.attachmentName = q.attachmentName
           slot.deform = q.deform
+          slot.dark = q.dark
+          slot.sequenceFrame = q.sequenceFrame
         }
       }
       if (a >= 0.5) this.drawOrder = s.drawOrder.slice()
     }
     this.updateWorldTransform()
+    applyDynamics(this, this.animName, this.time, sampleMulti)
   }
 
   // ---------------------------------------------------------------- 约束
@@ -366,20 +539,32 @@ export class Skeleton {
     const tx = c.target.world.x, ty = c.target.world.y
     if (c.bones.length === 1) {
       const b = c.bones[0]
-      const parentRot = b.parent ? b.parent.world.rot : 0
-      const baseRot = b.pose.rotation - b.pose.shearX
-      let ang = atan2D(ty - b.world.y, tx - b.world.x)
-      let delta = ang - (b.world.rot || 0)
+      const { pose } = b
+      const inherit = pose.inherit || b.transform
+      const inheritedAxes = b.parent && inherit === 'normal'
+      const usePoseAxis = inheritedAxes || !b.parent || inherit === 'onlytranslation'
+      let dx = tx - b.world.x
+      let dy = ty - b.world.y
+      if (inheritedAxes) {
+        // The bone rotates and measures reach in its parent's coordinates.
+        // Invert the whole parent matrix to account for scale, shear and reflection.
+        const local = this.parentWorldToLocal(b, tx, ty)
+        dx = local.x - pose.x
+        dy = local.y - pose.y
+      }
+      const axis = usePoseAxis ? pose.rotation + pose.shearX : b.world.rot
+      const rotation = usePoseAxis ? pose.rotation : pose.rotation - pose.shearX
+      let delta = atan2D(dy, dx) - axis
       if (b.pose.scaleX < 0) delta += 180
-      delta = ((delta + 180) % 360 + 360) % 360 - 180
-      b.pose.rotation = baseRot + delta * alpha
-      if ((c.compress || c.stretch) && b.length > 0) {
-        const dd = Math.hypot(tx - b.world.x, ty - b.world.y)
-        const target = b.length * Math.abs(b.pose.scaleX)
-        if ((c.compress && dd < target) || (c.stretch && dd > target)) {
-          const s = 1 + (dd / target - 1) * alpha
-          b.pose.scaleX *= s
-          if (c.uniform) b.pose.scaleY *= s
+      pose.rotation = rotation + normalizeAngle(delta) * alpha
+      if (c.compress || c.stretch) {
+        const distance = Math.hypot(dx, dy)
+        const reach = b.length * Math.abs(pose.scaleX)
+        if (reach > 0 && ((c.compress && distance < reach) || (c.stretch && distance > reach))) {
+          const scale = 1 + (distance / reach - 1) * alpha
+          pose.scaleX *= scale
+          if (c.uniform) pose.scaleY *= scale
+          else if (c.data.scaleY === 'volume' && scale>1e-6) pose.scaleY /= scale
         }
       }
       this.updateSubtree(b)
@@ -387,6 +572,40 @@ export class Skeleton {
     }
     const b1 = c.bones[0]
     const b2 = c.bones[1]
+    if (/^4\.3\b/.test(this.doc.skeleton?.spine) && b2.parent===b1 && b1.pose.inherit==='normal' && b2.pose.inherit==='normal' &&
+        b2.length>1e-5 && Math.abs(b2.pose.x)>1e-5 && b1.pose.scaleX>0 && b1.pose.scaleY>0 && b2.pose.scaleX>0) {
+      // Solve in the chain parent's plane. For anisotropic scaling the tip
+      // describes an ellipse. Solve for cos(elbow) and keep the nearest
+      // feasible flexion when the target lies outside the reach envelope.
+      const pt=this.parentWorldToLocal(b1,tx,ty)
+      const dx=pt.x-b1.pose.x, dy=pt.y-b1.pose.y
+      const sx=b1.pose.scaleX, sy=b1.pose.scaleY, l=b2.length*b2.pose.scaleX
+      const firstX=b2.pose.x*sx, firstY=Math.abs(sx-sy)>1e-4 || c.stretch ? 0 : b2.pose.y*sy
+      const first=Math.hypot(firstX,firstY), angle=Math.atan2(firstY,firstX)
+      const rx=l*sx, ry=l*sy
+      let distance=Math.hypot(dx,dy)
+      const fade=Math.max(0,c.softness)*sx*(1+b2.pose.scaleX)/2
+      if (fade>0 && distance>first+rx-fade) {
+        const progress=clamp((distance-first-rx+fade)/(2*fade),0,1)
+        distance=first+rx-fade*(1-progress)**2
+      }
+      if (distance>first+rx && c.stretch) {
+        const multiplier=lerp(1,distance/(first+rx),alpha)
+        b1.pose.scaleX*=multiplier
+        if (c.uniform) b1.pose.scaleY*=multiplier
+        else if (c.data.scaleY==='volume') b1.pose.scaleY/=multiplier
+      }
+      const a=rx*rx-ry*ry,b=first*rx,k=first**2+ry**2-distance**2
+      const discriminant=b*b-a*k
+      const cos=clamp(discriminant<0 ? -b/a : -k/(b+Math.sqrt(discriminant)), -1,1)
+      const elbow=Math.acos(cos)*(c.bendPositive ? 1 : -1)
+      const upper=Math.atan2(dy,dx)-Math.atan2(ry*Math.sin(elbow),first+rx*cos)-angle
+      b1.pose.rotation+=normalizeAngle(upper*RAD-b1.pose.rotation)*alpha
+      b2.pose.rotation+=normalizeAngle((elbow+angle)*RAD-b2.pose.shearX-b2.pose.rotation)*alpha
+      if (!firstY) b2.pose.y=0
+      this.updateSubtree(b1)
+      return
+    }
     const p1x = b1.world.x, p1y = b1.world.y
     const p2x = b2.world.x, p2y = b2.world.y
     let l1 = Math.hypot(p2x - p1x, p2y - p1y)
@@ -401,7 +620,11 @@ export class Skeleton {
       if (c.stretch) {
         stretchScale = d / (l1 + l2)
         if (c.uniform) { b1.pose.scaleX *= 1 + (stretchScale - 1) * alpha; b1.pose.scaleY *= 1 + (stretchScale - 1) * alpha }
-        else b1.pose.scaleX *= 1 + (stretchScale - 1) * alpha
+        else {
+          const ratio = 1 + (stretchScale - 1)*alpha
+          b1.pose.scaleX *= ratio
+          if (c.data.scaleY === 'volume') b1.pose.scaleY /= ratio
+        }
       }
       d = Math.min(d, l1 + l2) - 1e-4
     } else if (d < Math.abs(l1 - l2)) d = Math.abs(l1 - l2) + 1e-4
@@ -441,6 +664,9 @@ export class Skeleton {
     if (att.closed && curves && vc === curves * 3) {
       return { mode: 'spine', verticesLength: vc * 2, curveCount: curves, vc }
     }
+    if (!att.closed && curves > 1 && vc === curves * 3 && /^4\./.test(this.doc.skeleton?.spine || '')) {
+      return { mode: 'spine-open', verticesLength: vc * 2, curveCount: curves - 1, vc }
+    }
     return { mode: 'polyline', vc, curves, reason: att.closed ? `闭合路径点数 ${vc} ≠ 3×${curves}` : `开放路径（${vc} 点 / ${curves} 段）按折线近似` }
   }
 
@@ -453,6 +679,9 @@ export class Skeleton {
     if (info.mode === 'spine') {
       return { ok: true, text: t('精确求解（闭合，{points} 点 / {curves} 段）', { points, curves: info.curveCount }) }
     }
+    if (info.mode === 'spine-open') {
+      return { ok: true, text: t('贝塞尔路径（{points} 点 / {curves} 段）', { points, curves: info.curveCount }) }
+    }
     const curves = info.curves
     return {
       ok: true,
@@ -464,10 +693,12 @@ export class Skeleton {
   /** 按 float 区间取 path 顶点的世界坐标（兼容加权） */
   computePathVertices(slot, att, start, count, out, offset, stride) {
     const verts = att.vertices || []
+    const deform = slot.deform?.attName === slot.attachmentName ? slot.deform.data : null
     if (!att.bones) {
       const b = slot.bone.world
       for (let v = start, w = offset; w < offset + (count >> 1) * stride; v += 2, w += stride) {
-        const x = verts[v] || 0, y = verts[v + 1] || 0
+        const x = (verts[v] || 0) + (deform?.[v] || 0)
+        const y = (verts[v + 1] || 0) + (deform?.[v + 1] || 0)
         out[w] = b.a * x + b.b * y + b.x
         out[w + 1] = b.c * x + b.d * y + b.y
       }
@@ -482,7 +713,10 @@ export class Skeleton {
       let wx = 0, wy = 0
       for (let j = 0; j < n; j++) {
         const bone = this.bones[att.bones[bi++]]
-        const x = verts[vi], y = verts[vi + 1], wt = verts[vi + 2]
+        const delta = vi * 2 / 3
+        const x = verts[vi] + (deform?.[delta] || 0)
+        const y = verts[vi + 1] + (deform?.[delta + 1] || 0)
+        const wt = verts[vi + 2]
         vi += 3
         if (!bone) continue
         wx += (bone.world.a * x + bone.world.b * y + bone.world.x) * wt
@@ -499,7 +733,7 @@ export class Skeleton {
     const att = this.currentAttachment(slot)
     const info = this.pathInfo(att)
     if (!info) return
-    if (c.rotateMix <= 0 && c.translateMix <= 0) return
+    if (c.rotateMix <= 0 && c.translateMix <= 0 && c.translateMixY <= 0) return
     const bones = c.bones
     if (!bones.length) return
     const data = c.data
@@ -507,11 +741,12 @@ export class Skeleton {
     // percent 语义下 spacing 应在 0..1，超出即按长度处理。
     let spacingMode = data.spacingMode || 'length'
     let positionMode = data.positionMode || 'percent'
-    if (spacingMode === 'percent' && Math.abs(c.spacing) > 1) spacingMode = 'length'
-    if (positionMode === 'percent' && Math.abs(c.position) > 1) positionMode = 'fixed'
+    const modern=/^4\./.test(this.doc.skeleton?.spine)
+    if (!modern && spacingMode === 'percent' && Math.abs(c.spacing) > 1) spacingMode = 'length'
+    if (!modern && positionMode === 'percent' && Math.abs(c.position) > 1) positionMode = 'fixed'
     const percentSpacing = spacingMode === 'percent'
     const tangents = (data.rotateMode || 'tangent') === 'tangent'
-    const scaleMode = (data.rotateMode || 'tangent') === 'chainscale'
+    const scaleMode = (data.rotateMode || 'tangent').toLowerCase() === 'chainscale'
     const lengthSpacing = spacingMode === 'length'
     const boneCount = bones.length
     const spacesCount = tangents ? boneCount : boneCount + 1
@@ -532,15 +767,58 @@ export class Skeleton {
     } else {
       for (let i = 1; i < spacesCount; i++) spaces[i] = spacing
     }
-    const pos = info.mode === 'spine'
+    const pos = info.mode !== 'polyline'
       ? this.computePathPositions(slot, att, info, spaces, spacesCount, tangents, positionMode === 'percent', percentSpacing, c.position || 0)
       : this.computePolylinePositions(slot, att, info, spaces, spacesCount, tangents, positionMode === 'percent', percentSpacing, c.position || 0)
     if (!pos) return
+    if (modern) {
+      // All constrained bones start from the *same* unconstrained world pose.
+      // Re-solving descendants inside the loop would compound scale on chains.
+      const anchors=new Set(bones.map(b=>b.index))
+      const handed=slot.bone.world.a*slot.bone.world.d-slot.bone.world.c*slot.bone.world.b<0 ? -1 : 1
+      let x=pos[0],y=pos[1]
+      for (let i=0;i<boneCount;i++) {
+        const idx=i*3, bone=bones[i], w=bone.world
+        const dx=pos[idx+3]-x,dy=pos[idx+4]-y
+        w.x=lerp(w.x,x,c.translateMix)
+        w.y=lerp(w.y,y,c.translateMixY)
+        x=pos[idx+3]
+        y=pos[idx+4]
+        const direction=tangents ? pos[idx+2] : (spaces[i+1]===0 ? pos[idx+5] : Math.atan2(dy,dx))
+        // A collapsed X axis has no heading. Use the remaining basis and
+        // float32 angular precision to select the correct mirrored half-turn.
+        const collapsed = w.a===0 && w.c===0 && (w.b!==0 || w.d!==0)
+        const reference = collapsed ? (Math.abs(Math.fround(Math.atan2(-w.b,w.d)))>=Math.PI/2 ? 180 : 0) : w.rot
+        const delta=normalizeAngle(direction*RAD+(data.rotation||0)*handed-reference)
+        if (!scaleMode && !tangents && !data.rotation) {
+          const length=bone.length*Math.hypot(w.a,w.c)
+          x+=(length*Math.cos(direction)-dx)*c.rotateMix
+          y+=(length*Math.sin(direction)-dy)*c.rotateMix
+        }
+        const turn=delta*c.rotateMix
+        const co=cosD(turn),si=sinD(turn)
+        const {a,b,c:cy,d}=w
+        const factor=scaleMode && lengths[i]>1e-7 ? lerp(1,Math.hypot(dx,dy)/lengths[i],c.rotateMix) : 1
+        w.a=(a*co-cy*si)*factor
+        w.c=(a*si+cy*co)*factor
+        w.b=b*co-d*si
+        w.d=b*si+d*co
+        w.rot=atan2D(w.c,w.a)
+      }
+      for(const index of this.updateOrder) {
+        const b=this.bones[index]
+        if(!anchors.has(index) && anchors.has(b.parentIndex)) {
+          this.updateBoneWorld(b)
+          anchors.add(index)
+        }
+      }
+      return
+    }
     let boneX = pos[0], boneY = pos[1]
     const offsetRotation = (data.rotation || 0) * DEG
     for (let i = 0, p = 3; i < boneCount; i++, p += 3) {
       const bone = bones[i]
-      if (c.translateMix > 0) {
+      if (c.translateMix > 0 || c.translateMixY > 0) {
         const parent = bone.parent
         if (parent) {
           const q = parent.world
@@ -548,10 +826,10 @@ export class Skeleton {
           const id = det ? 1 / det : 0
           const dx = boneX - q.x, dy = boneY - q.y
           bone.pose.x = lerp(bone.pose.x, (dx * q.d - dy * q.b) * id, c.translateMix)
-          bone.pose.y = lerp(bone.pose.y, (dy * q.a - dx * q.c) * id, c.translateMix)
+          bone.pose.y = lerp(bone.pose.y, (dy * q.a - dx * q.c) * id, c.translateMixY)
         } else {
           bone.pose.x = lerp(bone.pose.x, boneX, c.translateMix)
-          bone.pose.y = lerp(bone.pose.y, boneY, c.translateMix)
+          bone.pose.y = lerp(bone.pose.y, boneY, c.translateMixY)
         }
         this.updateSubtree(bone)
       }
@@ -584,12 +862,18 @@ export class Skeleton {
 
   computePathPositions(slot, att, info, spaces, spacesCount, tangents, percentPosition, percentSpacing, startPosition) {
     const curveCount = info.curveCount
-    let verticesLength = info.verticesLength + 2
+    const open = info.mode === 'spine-open'
+    const verticesLength = curveCount * 6 + 2
     const world = new Float64Array(verticesLength)
-    this.computePathVertices(slot, att, 2, verticesLength - 4, world, 0, 2)
-    this.computePathVertices(slot, att, 0, 2, world, verticesLength - 4, 2)
-    world[verticesLength - 2] = world[0]
-    world[verticesLength - 1] = world[1]
+    if (open) {
+      // The leading and trailing editor points are outside the cubic spans.
+      this.computePathVertices(slot, att, 2, verticesLength, world, 0, 2)
+    } else {
+      this.computePathVertices(slot, att, 2, verticesLength - 4, world, 0, 2)
+      this.computePathVertices(slot, att, 0, 2, world, verticesLength - 4, 2)
+      world[verticesLength - 2] = world[0]
+      world[verticesLength - 1] = world[1]
+    }
 
     const curves = new Float64Array(curveCount)
     let pathLength = 0
@@ -617,10 +901,15 @@ export class Skeleton {
       curves[i] = pathLength
       x1 = x2; y1 = y2
     }
+    const fixedSpeed=att.constantSpeed===false && att.lengths?.[curveCount-1]>0
+    if (fixedSpeed) {
+      for(let i=0;i<curveCount;i++) curves[i]=att.lengths[i]
+      pathLength=curves[curveCount-1]
+    }
     if (pathLength <= 1e-6) return null
     let position = startPosition
     if (percentPosition) position *= pathLength
-    else position *= pathLength / (att.lengths[curveCount - 1] || 1)
+    else if (!/^4\./.test(this.doc.skeleton?.spine || '')) position *= pathLength / (att.lengths[curveCount - 1] || 1)
     if (percentSpacing) for (let i = 1; i < spacesCount; i++) spaces[i] *= pathLength
 
     const out = new Float64Array(spacesCount * 3 + 2)
@@ -628,13 +917,25 @@ export class Skeleton {
     let prevCurve = -1, curve = 0, curveLength = 0, segment = 0
     for (let i = 0, o = 0; i < spacesCount; i++, o += 3) {
       position += spaces[i]
+      if (open && (position < 0 || position >= pathLength)) {
+        const before = position < 0
+        const end = before ? 0 : verticesLength - 2
+        const handle = before ? 2 : end - 2
+        const dir = before ? 1 : -1
+        const angle = Math.atan2(dir * (world[handle + 1] - world[end + 1]), dir * (world[handle] - world[end]))
+        const delta = before ? position : position - pathLength
+        out[o] = world[end] + delta * Math.cos(angle)
+        out[o + 1] = world[end + 1] + delta * Math.sin(angle)
+        out[o + 2] = angle
+        continue
+      }
       let p = position % pathLength
       if (p < 0) p += pathLength
       curve = 0
       for (;; curve++) {
         const len = curves[curve]
         if (p > len) continue
-        if (curve === 0) p /= len
+        if (curve === 0) p = len ? p/len : 0
         else {
           const prev = curves[curve - 1]
           p = (p - prev) / (len - prev)
@@ -671,11 +972,16 @@ export class Skeleton {
         segments[9] = curveLength
         segment = 0
       }
+      if (fixedSpeed) {
+        this.addCurvePosition(p,x1,y1,cx1,cy1,cx2,cy2,x2,y2,out,o,tangents || (i>0 && spaces[i]===0))
+        continue
+      }
       p *= curveLength
+      segment=0
       for (;; segment++) {
         const len = segments[segment]
         if (p > len) continue
-        if (segment === 0) p /= len
+        if (segment === 0) p = len ? p/len : 0
         else {
           const prev = segments[segment - 1]
           p = segment + (p - prev) / (len - prev)
@@ -741,27 +1047,27 @@ export class Skeleton {
     }
   }
 
-  applyTransform(c) {    if (!c.target) return
+  applyTransform(c) {
+    if (!c.target) return
     const t = c.target.world
     const targetRot = t.rot
     for (const b of c.bones) {
-      if (c.rotateMix > 0) {
+      if (c.rotateMix !== 0) {
         const want = targetRot + c.offsetRotation
         let delta = want - b.world.rot
         delta = ((delta + 180) % 360 + 360) % 360 - 180
         b.pose.rotation += delta * c.rotateMix
       }
-      if (c.translateMix > 0 && b.parent) {
-        const p = b.parent.world
-        const id = 1 / (p.a * p.d - p.b * p.c || 1)
-        const tx = t.x + c.offsetX, ty = t.y + c.offsetY
-        const dx = tx - p.x, dy = ty - p.y
-        const lx = (dx * p.d - dy * p.b) * id
-        const ly = (dy * p.a - dx * p.c) * id
-        b.pose.x = lerp(b.pose.x, lx, c.translateMix)
-        b.pose.y = lerp(b.pose.y, ly, c.translateMix)
+      if (c.translateMix !== 0 || c.translateMixY !== 0) {
+        const tx = t.x + t.a * c.offsetX + t.b * c.offsetY
+        const ty = t.y + t.c * c.offsetX + t.d * c.offsetY
+        const x = lerp(b.world.x, tx, c.translateMix)
+        const y = lerp(b.world.y, ty, c.translateMixY)
+        const local = this.parentWorldToLocal(b, x, y)
+        b.pose.x = local.x
+        b.pose.y = local.y
       }
-      if (c.scaleMix > 0) {
+      if (c.scaleMix !== 0 || c.scaleMixY !== 0) {
         // 目标的世界缩放：带剪切/反射时要按轴向分解，符号由行列式决定
         const det = t.a * t.d - t.b * t.c
         const wantWX = Math.hypot(t.a, t.c) + c.offsetScaleX
@@ -774,7 +1080,7 @@ export class Skeleton {
         const wantX = wantWX / pSX
         const wantY = (wantWY / pSY) * signY
         b.pose.scaleX = lerp(b.pose.scaleX, wantX, c.scaleMix)
-        b.pose.scaleY = lerp(b.pose.scaleY, wantY, c.scaleMix)
+        b.pose.scaleY = lerp(b.pose.scaleY, wantY, c.scaleMixY)
       }
       if (c.shearMix > 0) {
         // 目标剪切：从目标世界矩阵解出 Y 轴偏角，再折算成本骨骼的局部 shearY
@@ -791,10 +1097,10 @@ export class Skeleton {
 
   // ---------------------------------------------------------------- 动画
   /** 采样动画并写入 pose。time 单位秒。 */
-  applyAnimationAtTime(animName, time) {
+  applyAnimationAtTime(animName, time, dynamics = true, editPose = null) {
     this.time = time
     this.animName = animName
-    this.resetPose()
+    this.resetPose(false)
     const anim = this.animations[animName]
     if (!anim) { this.updateWorldTransform(); return }
     const t = Math.max(0, time)
@@ -802,147 +1108,154 @@ export class Skeleton {
     for (const [boneName, tracks] of Object.entries(anim.bones || {})) {
       const bone = this.boneByName.get(boneName)
       if (!bone) continue
-      // Spine 语义：rotate/translate/shear 为相对 setup 的偏移，scale 为 setup 的倍数
       if (tracks.rotate) bone.pose.rotation = bone.setup.rotation + sampleMulti(tracks.rotate, t, ['angle'], [0])[0]
-      if (tracks.translate) {
-        const v = sampleMulti(tracks.translate, t, ['x', 'y'], [0, 0])
-        bone.pose.x = bone.setup.x + v[0]; bone.pose.y = bone.setup.y + v[1]
+      for (const [kind, x, y, fallback] of [
+        ['translate', 'x', 'y', 0], ['scale', 'scaleX', 'scaleY', 1], ['shear', 'shearX', 'shearY', 0],
+      ]) {
+        const values = sampleMulti(tracks[kind], t, ['x', 'y'], [fallback, fallback])
+        for (const [axis, suffix, index] of [[x, 'x', 0], [y, 'y', 1]]) {
+          const split = tracks[kind + suffix] || tracks[kind + suffix.toUpperCase()]
+          const value = split ? sampleMulti(split, t, ['value'], [fallback])[0] : values[index]
+          bone.pose[axis] = kind === 'scale' ? bone.setup[axis] * value : bone.setup[axis] + value
+        }
       }
-      if (tracks.scale) {
-        const v = sampleMulti(tracks.scale, t, ['x', 'y'], [1, 1])
-        bone.pose.scaleX = bone.setup.scaleX * v[0]; bone.pose.scaleY = bone.setup.scaleY * v[1]
-      }
-      if (tracks.shear) {
-        const v = sampleMulti(tracks.shear, t, ['x', 'y'], [0, 0])
-        bone.pose.shearX = bone.setup.shearX + v[0]; bone.pose.shearY = bone.setup.shearY + v[1]
-      }
+      const inherit = keyed(tracks.inherit, t)?.k0.inherit
+      if (inherit) bone.pose.inherit = String(inherit).toLowerCase()
     }
 
     for (const [slotName, tracks] of Object.entries(anim.slots || {})) {
       const slot = this.slotByName.get(slotName)
       if (!slot) continue
-      if (tracks.attachment) {
-        const keys = tracks.attachment
-        const loc = locateKey(keys, t)
-        if (loc) slot.attachmentName = loc.k0.name == null ? null : loc.k0.name
-      }
-      if (tracks.color) {
-        const keys = tracks.color
-        const loc = locateKey(keys, t)
-        if (loc) {
-          const c0 = parseColor(loc.k0.color)
-          if (loc.k1) {
-            const c1 = parseColor(loc.k1.color)
-            const t0 = keyTime(loc.k0), t1 = keyTime(loc.k1)
-            const raw = t1 > t0 ? clamp((t - t0) / (t1 - t0), 0, 1) : 0
-            slot.color = {
-              r: lerp(c0.r, c1.r, applyCurve(loc.k0, 0, raw)),
-              g: lerp(c0.g, c1.g, applyCurve(loc.k0, 1, raw)),
-              b: lerp(c0.b, c1.b, applyCurve(loc.k0, 2, raw)),
-              a: lerp(c0.a, c1.a, applyCurve(loc.k0, 3, raw)),
-            }
-          } else slot.color = c0
-        }
-      }
-      if (tracks.twoColor) {
-        const keys = tracks.twoColor
-        const loc = locateKey(keys, t)
-        if (loc) {
-          const light0 = parseColor(loc.k0.light)
-          const dark0 = parseColor(loc.k0.dark)
-          if (loc.k1) {
-            const light1 = parseColor(loc.k1.light)
-            const dark1 = parseColor(loc.k1.dark)
-            const t0 = keyTime(loc.k0), t1 = keyTime(loc.k1)
-            const raw = t1 > t0 ? clamp((t - t0) / (t1 - t0), 0, 1) : 0
-            const mix = (a, b, ch) => lerp(a[ch], b[ch], applyCurve(loc.k0, ch, raw))
-            slot.color = { r: mix(light0, light1, 'r'), g: mix(light0, light1, 'g'), b: mix(light0, light1, 'b'), a: mix(light0, light1, 'a') }
-            slot.dark = { r: mix(dark0, dark1, 'r'), g: mix(dark0, dark1, 'g'), b: mix(dark0, dark1, 'b'), a: mix(dark0, dark1, 'a') }
-          } else {
-            slot.color = light0
-            slot.dark = dark0
-          }
-        }
-      }
+      const attachment = keyed(tracks.attachment, t)
+      if (attachment) slot.attachmentName = attachment.k0.name ?? null
+      sampleSlotColor(slot, tracks.color || tracks.rgba, t, 'color', null, true)
+      sampleSlotColor(slot, tracks.rgb, t, 'color', null, false)
+      sampleSlotColor(slot, tracks.twoColor || tracks.rgba2, t, 'light', 'dark', true)
+      sampleSlotColor(slot, tracks.rgb2, t, 'light', 'dark', false)
+      if (tracks.alpha) slot.color.a = sampleMulti(tracks.alpha, t, ['value'], [slot.color.a])[0]
     }
 
-    // 约束时间轴
-    for (const [name, tracks] of Object.entries(anim.ik || {})) {
+    for (const [name, keys] of Object.entries(anim.ik || {})) {
       const c = this.ikByName.get(name)
-      if (!c) continue
-      const keys = tracks
-      const loc = locateKey(keys, t)
-      if (loc) {
-        const k0 = loc.k0
-        if (k0.mix != null) c.mix = k0.mix
-        if (k0.softness != null) c.softness = k0.softness
-        if (k0.bendPositive != null) c.bendPositive = k0.bendPositive
-        if (k0.compress != null) c.compress = k0.compress
-        if (k0.stretch != null) c.stretch = k0.stretch
+      const key = keyed(keys, t)
+      if (!c || !key) continue
+      const [mix, softness] = sampleMulti(keys, t, ['mix', 'softness'], [1, 0])
+      c.mix = mix
+      c.softness = softness
+      c.bendPositive = key.k0.bendPositive !== false
+      c.compress = !!key.k0.compress
+      c.stretch = !!key.k0.stretch
+    }
+    for (const [name, keys] of Object.entries(anim.transform || {})) {
+      const c = this.transformByName.get(name)
+      if (!c || !Array.isArray(keys)) continue
+      const modern = keys.some((key) => key.curveAbsolute || key.mixX != null || key.mixRotate != null || key.mixScaleX != null)
+      if (modern) {
+        const values = sampleFields(keys, t, modernTransform)
+        if (values) [c.rotateMix, c.translateMix, c.translateMixY, c.scaleMix, c.scaleMixY, c.shearMix] = values
+      } else {
+        const values = sampleFields(keys, t, [(k) => k.rotateMix ?? 1, (k) => k.translateMix ?? 1,
+          (k) => k.scaleMix ?? 1, (k) => k.shearMix ?? 1])
+        if (values) {
+          [c.rotateMix, c.translateMix, c.scaleMix, c.shearMix] = values
+          c.translateMixY = c.translateMix
+          c.scaleMixY = c.scaleMix
+        }
       }
     }
-
-    // 绘制顺序
-    if (anim.drawOrder) {
-      const keys = anim.drawOrder
-      const loc = locateKey(keys, t)
-      if (loc) this.applyDrawOrderKey(loc.k0)
+    for (const [name, tracks] of Object.entries(anim.paths || anim.path || {})) {
+      const c = this.pathByName.get(name)
+      if (!c) continue
+      const position = Array.isArray(tracks) ? tracks : tracks.position
+      const positionValue = sampleFields(position, t, [(k) => k.value ?? k.position ?? 0])
+      const spacingValue = sampleFields(tracks.spacing, t, [(k) => k.value ?? k.spacing ?? 0])
+      const mixes = sampleFields(tracks.mix, t, modernPath)
+      if (positionValue) c.position = positionValue[0]
+      if (spacingValue) c.spacing = spacingValue[0]
+      if (mixes) [c.rotateMix, c.translateMix, c.translateMixY] = mixes
     }
 
-    // 变形
-    if (anim.deform) {
-      for (const [skinName, slots] of Object.entries(anim.deform)) {
-        for (const [slotName, atts] of Object.entries(slots)) {
-          const slot = this.slotByName.get(slotName)
-          if (!slot) continue
-          for (const [attName, keys] of Object.entries(atts)) {
-            const loc = locateKey(keys, t)
-            if (!loc) continue
-            const att = this.getAttachment(slot.index, attName)
-            if (!att || !att.vertices) continue
-            const weighted = !!att.bones
-            const len = weighted ? (att.vertices.length / 3) * 2 : att.vertices.length
-            let arr = new Float32Array(len)
-            const deformAt = (k) => {
-              if (!k) return null
-              // 内部约定：deform 存的是「相对 setup 顶点的偏移」（与 Spine JSON 一致）
-              const d = new Float32Array(len)
-              if (k.vertices) {
-                const start = k.offset || 0
-                for (let i = 0; i < k.vertices.length && start + i < len; i++) d[start + i] = k.vertices[i]
-              }
-              return d
-            }
-            const d0 = deformAt(loc.k0)
-            const d1 = loc.k1 ? deformAt(loc.k1) : null
-            if (d0 && d1) {
-              const t0 = keyTime(loc.k0), t1 = keyTime(loc.k1)
-              const raw = t1 > t0 ? clamp((t - t0) / (t1 - t0), 0, 1) : 0
-              const f = applyCurve(loc.k0, 0, raw)
-              for (let i = 0; i < len; i++) arr[i] = lerp(d0[i], d1[i], f)
-            } else if (d0) arr = d0
-            slot.deform = { attName, data: arr }
-            break
+    for (const [name,tracks] of Object.entries(anim.slider || {})) {
+      const c=this.sliderByName.get(name)
+      if (c) for (const key of ['time','mix']) {
+        if (keyed(tracks[key],t)) c[key]=sampleMulti(tracks[key],t,['value'],[1])[0]
+      }
+    }
+    const drawOrder = keyed(anim.drawOrder, t)
+    if (drawOrder) this.applyDrawOrderKey(drawOrder.k0)
+    this.applyFolders(anim.drawOrderFolder,t)
+
+    if (anim.deform || anim.attachments) {
+      for (const slot of this.slots) {
+        const attachment = this.getAttachment(slot.index, slot.attachmentName)
+        if (!attachment) continue
+        const source = this.attachmentSource.get(attachment)
+        const timeline = source && (source.timeline || source)
+        if (!timeline) continue
+        const deform = keyed(anim.deform?.[timeline.skin]?.[timeline.slot || slot.name]?.[timeline.name], t)
+        if (deform && attachment.vertices) {
+          const length = attachment.bones ? attachment.vertices.length * 2 / 3 : attachment.vertices.length
+          const from = deform.k0.vertices || [], to = deform.k1?.vertices || []
+          const fromOffset = deform.k0.offset || 0, toOffset = deform.k1?.offset || 0
+          const span = deform.k1 ? keyTime(deform.k1) - keyTime(deform.k0) : 0
+          const progress = span > 0 ? clamp((t - keyTime(deform.k0)) / span, 0, 1) : 0
+          const curve = deform.k0.curve
+          const weight = Array.isArray(curve) && curve.length===4 && typeof curve[0]==='number' && /^4\./.test(this.doc.skeleton?.spine)
+            ? spineBezier(progress,0,1,0,1,curve) : applyCurve(deform.k0,0,progress)
+          const vertices = new Float32Array(length)
+          for (let i = 0; i < length; i++) {
+            vertices[i] = lerp(from[i - fromOffset] || 0, to[i - toOffset] || 0, weight)
           }
+          slot.deform = { attName: slot.attachmentName, data: vertices }
+        }
+        if (attachment.sequence) {
+          const tracks = anim.attachments?.[source.skin]?.[slot.name]?.[source.name]
+            || anim.attachments?.[timeline.skin]?.[timeline.slot || slot.name]?.[timeline.name]
+          const sequence = keyed(tracks?.sequence, t)?.k0
+          slot.sequenceFrame = sequenceIndex(attachment.sequence, sequence, t)
         }
       }
     }
 
+    editPose?.(this)
+    if (!this.rawPose) applyControls(this, anim, t, sampleMulti)
     this.updateWorldTransform()
+    if (dynamics) applyDynamics(this, animName, t, sampleMulti)
   }
 
-  applyDrawOrderKey(key) {
+  applyFolders(folders,t) {
+    for (const folder of folders || []) {
+      const key=keyed(folder.keys,t)
+      if (!key) continue
+      const members=folder.slots.map(name=>this.slotByName.get(name)?.index)
+      const indices=new Set(members)
+      if (members.includes(undefined) || indices.size!==members.length) continue
+      const base=this.drawOrder
+      this.applyDrawOrderKey(key.k0,members)
+      let i=0
+      const order=this.drawOrder
+      this.drawOrder=base.map(slot=>indices.has(slot) ? members[order[i++]] : slot)
+    }
+  }
+
+  applyDrawOrderKey(key,members=this.setupDrawOrder) {
     const offsets = key.offsets
-    if (!offsets) { this.drawOrder = this.setupDrawOrder.slice(); return }
-    const slotCount = this.slots.length
+    if (!offsets) { this.drawOrder = members.map((_,i)=>i); return }
+    const slotCount = members.length
     const drawOrder = new Array(slotCount).fill(-1)
     const unchanged = []
     let originalIndex = 0
-    for (const off of offsets) {
-      const slotIndex = this.slotByName.get(off.slot)?.index
-      if (slotIndex == null) continue
-      while (originalIndex !== slotIndex) unchanged.push(originalIndex++)
-      drawOrder[originalIndex + (off.offset || 0)] = originalIndex++
+    const sorted = offsets.map((entry) => {
+      const index=this.slotByName.get(entry.slot)?.index
+      return { ...entry, index:members===this.setupDrawOrder ? index : members.indexOf(index) }
+    })
+      .filter((entry) => entry.index != null).sort((a, b) => a.index - b.index)
+    for (const off of sorted) {
+      const target = off.index + (off.offset || 0)
+      if (off.index < originalIndex || !Number.isInteger(target) || target < 0 ||
+          target >= slotCount || drawOrder[target] !== -1) continue
+      while (originalIndex < off.index) unchanged.push(originalIndex++)
+      drawOrder[target] = originalIndex++
     }
     while (originalIndex < slotCount) unchanged.push(originalIndex++)
     for (let i = slotCount - 1; i >= 0; i--) {
@@ -956,50 +1269,54 @@ export class Skeleton {
     if (!name) return null
     const slot = this.slots[slotIndex]
     if (!slot) return null
-    const cacheKey = slotIndex + '|' + name + '|' + this.activeSkin
+    const cacheKey = JSON.stringify([slotIndex, name])
     if (this.attachmentCache.has(cacheKey)) return this.attachmentCache.get(cacheKey)
-    let att = null
-    // 当前皮肤优先，其次默认皮肤，最后任意皮肤
-    const active = this.skins.get(this.activeSkin)
-    if (active) {
-      const m = active.get(slot.name)
-      if (m && m[name]) att = m[name]
+    let attachment
+    for (const skin of this.skinLookupOrder) {
+      attachment = this.resolveAttachment(slot.name, name, skin)
+      if (attachment) break
     }
-    if (!att) {
-      const s = this.defaultSkin && this.defaultSkin.get(slot.name)
-      if (s && s[name]) att = s[name]
-    }
-    if (!att) {
-      for (const [sname, sk] of this.skins) {
-        if (sname === 'default' || sname === this.activeSkin) continue
-        const m = sk.get(slot.name)
-        if (m && m[name]) { att = m[name]; break }
-      }
-    }
-    if (att) {
-      att.__name = name
-      if (att.type === 'linkedmesh' && att.parent) {
-        const parent = this.getAttachment(slotIndex, att.parent)
-        if (parent) {
-          att.bones = parent.bones
-          att.vertices = parent.vertices
-          att.uvs = parent.uvs
-          att.triangles = parent.triangles
-          att.hull = parent.hull
-          att.width = parent.width
-          att.height = parent.height
+    this.attachmentCache.set(cacheKey, attachment || null)
+    return attachment || null
+  }
+
+  resolveAttachment(slotName, name, skin, visiting = new Set()) {
+    const attachments = this.skins.get(skin)?.get(slotName)
+    if (!attachments || !Object.hasOwn(attachments, name)) return null
+    const attachment = attachments[name]
+    if (!attachment || visiting.has(attachment)) return null
+    attachment.__name = name
+    const source = { skin, name, slot: slotName }
+    if (attachment.type === 'linkedmesh' && attachment.parent) {
+      visiting.add(attachment)
+      const parentSkin = attachment.skin || 'default'
+      const parent = this.resolveAttachment(attachment.slot || slotName, attachment.parent, parentSkin, visiting)
+      visiting.delete(attachment)
+      if (parent) {
+        for (const key of ['bones', 'vertices', 'uvs', 'triangles', 'hull']) attachment[key] = parent[key]
+        attachment.width ??= parent.width
+        attachment.height ??= parent.height
+        if (attachment.timelines !== false && attachment.deform !== false) {
+          const parentSource = this.attachmentSource.get(parent)
+          source.timeline = parentSource.timeline || parentSource
         }
       }
-      this.attachmentCache.set(cacheKey, att)
     }
-    return att
+    this.attachmentSource.set(attachment, source)
+    return attachment
   }
 
   clearAttachmentCache() { this.attachmentCache.clear() }
 
   /** 当前插槽应显示的附件 */
   currentAttachment(slot) {
-    return this.getAttachment(slot.index, slot.attachmentName)
+    if (slot.bone?.active === false) return null
+    const attachment = this.getAttachment(slot.index, slot.attachmentName)
+    const sequence = attachment?.sequence
+    if (!Number.isInteger(sequence?.count) || sequence.count <= 0) return attachment
+    const frame = slot.sequenceFrame ?? sequenceIndex(sequence)
+    const suffix = String((sequence.start ?? 1) + frame).padStart(clamp(sequence.digits ?? 0, 0, 16), '0')
+    return { ...attachment, path: (attachment.path || attachment.__name) + suffix }
   }
 
   /** 附件轮廓（骨骼局部坐标，setup 姿态下未加权），用于选中框 */
@@ -1117,7 +1434,7 @@ export class Skeleton {
   }
 
   /** 当前姿态下所有可见附件的世界包围盒 */
-  computeBounds() {
+  computeBounds(includeEffects=true) {
     let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity
     for (const slot of this.slots) {
       const att = this.currentAttachment(slot)
@@ -1129,6 +1446,11 @@ export class Skeleton {
         minx = Math.min(minx, v[i]); maxx = Math.max(maxx, v[i])
         miny = Math.min(miny, v[i + 1]); maxy = Math.max(maxy, v[i + 1])
       }
+    }
+    if(includeEffects) for(const group of sampleParticles(this)) for(const {x,y,size} of group.particles) {
+      const r=size*Math.SQRT1_2
+      minx=Math.min(minx,x-r); maxx=Math.max(maxx,x+r)
+      miny=Math.min(miny,y-r); maxy=Math.max(maxy,y+r)
     }
     if (!Number.isFinite(minx)) return { x: 0, y: 0, w: 100, h: 100 }
     return { x: minx, y: miny, w: Math.max(1, maxx - minx), h: Math.max(1, maxy - miny) }
@@ -1180,10 +1502,10 @@ export function pointInTriangle(px, py, ax, ay, bx, by, cx, cy) {
 }
 
 /** 多通道关键帧采样，返回数组（每通道） */
-export function sampleMulti(keys, time, props, defaults = []) {
+export function sampleMulti(keys, time, props, defaults = [], useSpine=true) {
   const out = props.map((_, i) => (defaults[i] == null ? 0 : defaults[i]))
   if (!keys || !keys.length) return out
-  const loc = locateKey(keys, time)
+  const loc = keyed(keys, time)
   if (!loc) return out
   const k0 = loc.k0
   const k1 = loc.k1
@@ -1191,9 +1513,8 @@ export function sampleMulti(keys, time, props, defaults = []) {
     const v0 = k0[props[p]] == null ? (defaults[p] == null ? 0 : defaults[p]) : k0[props[p]]
     if (!k1) { out[p] = v0; continue }
     const v1 = k1[props[p]] == null ? (defaults[p] == null ? 0 : defaults[p]) : k1[props[p]]
-    const t0 = keyTime(k0), t1 = keyTime(k1)
-    const raw = t1 > t0 ? clamp((time - t0) / (t1 - t0), 0, 1) : 0
-    out[p] = lerp(v0, v1, applyCurve(k0, p, raw))
+    const channel = props.length === 1 && props[p] === 'y' ? 1 : p
+    out[p] = sampleValue(loc, channel, time, v0, v1, useSpine)
   }
   return out
 }

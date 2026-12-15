@@ -37,7 +37,7 @@ function Get-AppInputs([string]$Root, [string]$Product) {
     }
 
     if ($Product -eq 'CLI') {
-        'cli\animcli.mjs', 'cli\instance.mjs', 'host\animsrv.mjs', 'mcp\ossa-mcp.mjs',
+        'cli\animcli.mjs', 'cli\instance.mjs', 'cli\dst-check.mjs', 'host\animsrv.mjs', 'mcp\ossa-mcp.mjs',
         'src\agent\ui.html', 'runtime\ossa-runtime.js', 'runtime\README.md'
     } else {
         'tools\smoke.html', 'samples\test_figure.svg', 'samples\test.fla', 'samples\test.psd',

@@ -2,10 +2,11 @@
 // 阶段 6 验收：Adapter 契约 / Spine JSON 往返 / SCML 样板 / 能力矩阵 / lossReport
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { registry } from '../src/formats/index.js'
 import { normalizeDoc } from '../src/core/spine.js'
 
-const root = path.resolve(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
+const root = fileURLToPath(new URL('..', import.meta.url))
 let failed = 0
 const check = (n, c, d = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${d ? ' — ' + d : ''}`); if (!c) failed++ }
 

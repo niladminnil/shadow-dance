@@ -1,4 +1,5 @@
 import { State } from '../editor/state.js'
+import { copyHistoryEntry } from '../editor/history.js'
 import { cloneDoc } from '../core/spine.js'
 import { Skeleton } from '../core/skeleton.js'
 import { copyCanvas } from '../core/sliceedit.js'
@@ -9,11 +10,7 @@ export function createWorkspace(state = new State(), context = {}) {
 }
 
 function copyHistory(stack) {
-  return stack.map((entry) => ({
-    ...entry,
-    doc: cloneDoc(entry.doc),
-    sel: { ...entry.sel, keys: [] },
-  }))
+  return stack.map(copyHistoryEntry)
 }
 
 export function forkWorkspace({ state, context }) {
@@ -30,7 +27,7 @@ export function forkWorkspace({ state, context }) {
     listeners: new Map(),
   })
   fork.skel = new Skeleton(fork.doc)
-  fork.skel.activeSkin = state.skel.activeSkin
+  fork.skel.setSkinLayers(state.skel.skinLayers)
   fork.applyPose()
 
   const session = context.sliceSession

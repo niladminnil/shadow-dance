@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { createFileAccess } from '../src/server/file-access.mjs'
 
 const temporaryRoot = await fs.realpath(os.tmpdir())
 const fixture = await fs.mkdtemp(path.join(temporaryRoot, 'ossa-local-file-test-'))
@@ -14,6 +15,29 @@ const [app, read, write, outside] = ['app', 'read', 'write', 'outside'].map((nam
 let server
 try {
   await Promise.all([app, read, write, outside].map((dir) => fs.mkdir(dir)))
+  const access=await createFileAccess({appRoot:app,writeRoots:[write]})
+  // Deterministically interleave a sibling mkdir between a failed realpath
+  // and the existence probe, then exercise the real concurrent write path.
+  const shared=path.join(write,'concurrent','objects')
+  const realpath=fs.realpath
+  let interleaved=false
+  fs.realpath=async (file,...args)=>{
+    if(file===shared && !interleaved){
+      interleaved=true
+      await fs.mkdir(shared,{recursive:true})
+      throw Object.assign(new Error('missing before mkdir'),{code:'ENOENT'})
+    }
+    return realpath(file,...args)
+  }
+  try { await access.write(path.join(shared,'00','sample.bin'),'sample') }
+  finally { fs.realpath=realpath }
+  assert.equal(interleaved,true)
+  assert.equal(await fs.readFile(path.join(shared,'00','sample.bin'),'utf8'),'sample')
+  await Promise.all(Array.from({length:24},async(_,i)=>{
+    const name=path.join(write,'parallel','objects',String(i%4),i+'.bin')
+    await access.write(name,'bytes'+i)
+    assert.equal(await fs.readFile(name,'utf8'),'bytes'+i)
+  }))
   const readFile = path.join(read, 'read.ossa.json')
   const output = path.join(write, 'nested', 'output.ossa.json')
   const external = path.join(outside, 'external.ossa.json')

@@ -378,7 +378,10 @@ await t('路径数据自检 / 折线回退', async () => {
   const st1 = st.skel.pathStatus(st.doc.skins[0].attachments.a.a).text
   const st2 = st.skel.pathStatus(st.doc.skins[0].attachments.b.b).text
   if (mode('a') !== 'spine') throw new Error('闭合自洽数据未走精确算法')
-  if (mode('b') !== 'polyline') throw new Error('开放路径未回退折线')
+  if (mode('b') !== 'spine-open') throw new Error('4.2 开放曲线未启用')
+  if (mode('c') !== 'polyline') throw new Error('两点未走折线')
+  st.doc.skeleton.spine = '3.8.75'
+  if (mode('b') !== 'polyline') throw new Error('3.8 开放路径未回退折线')
   if (mode('d') !== null) throw new Error('单点路径不应启用')
   return `闭合→${st1}；开放→${st2}；单点→禁用`
 })
@@ -463,6 +466,11 @@ await t('当前帧 PSD 导出 + 换皮导回', async () => {
   if (back.replaced !== res.layers) throw new Error(`替换数 ${back.replaced}`)
   const att = st.doc.skins[0].attachments.torso.torso
   if (!String(att.path).startsWith('reskin_')) throw new Error('附件没有指向新切片')
+  const first = att.path
+  const second = await importFramePsdPack(st, res.psd, JSON.stringify(res.meta), renderer)
+  if (second.replaced !== res.layers || first === att.path || !st.assets.images.has(first)) throw new Error('重复换皮未保留旧资源')
+  st.undo()
+  if (st.doc.skins[0].attachments.torso.torso.path !== first) throw new Error('换皮撤销未复原')
   return `${res.layers} 层 / ${res.width}×${res.height} / ${(res.psd.length / 1024).toFixed(0)} KB，替换 ${back.replaced} 片`
 })
 

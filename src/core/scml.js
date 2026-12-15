@@ -1,11 +1,33 @@
 // 骨匠 OSSA — Spriter SCML 导入 / 导出（beta）
-import { Assets, imageFromBlob } from './assets.js'
-import { parseColor } from './math.js'
+import { Assets } from './assets.js'
+import { regionToCanvas } from './automsh.js'
 import { Skeleton } from './skeleton.js'
 import { bakeMeshToSprite } from './meshbake.js'
 import { animationDuration } from './spine.js'
+import { exportBakedFrames } from './game-export.js'
 
 function num(v, d = 0) { const n = parseFloat(v); return Number.isFinite(n) ? n : d }
+
+/** 不同实体可复用同名映射。按选择顺序覆盖原始文件引用，null 表示隐藏。 */
+export function scmlCharacterMap(maps, selection) {
+  const active = new Map()
+  for (const wanted of Array.isArray(selection) ? selection : [selection]) {
+    if (wanted == null || wanted === '') continue
+    const id = String(wanted)
+    const map = maps.find(m => m.name === id) || maps.find(m => String(m.id) === id)
+    if (!map) throw new Error('SCML 里没有 character_map ' + id)
+    // 同一张映射表允许两张素材互换，所有目标取自应用本表前的状态。
+    const previous = new Map(active)
+    for (const entry of map.entries) {
+      const source = (entry.folder ?? 0) + ':' + entry.file
+      const hide = entry.target_file == null || entry.target_file === '' ||
+        Number(entry.target_file) < 0 || Number(entry.target_folder) < 0
+      const target = (entry.target_folder ?? entry.folder ?? 0) + ':' + entry.target_file
+      active.set(source, hide ? null : previous.has(target) ? previous.get(target) : target)
+    }
+  }
+  return active
+}
 
 /** 解析 SCML 文本；images: Map<相对路径, {image,width,height}> */
 export async function importScml(text, images, name = 'scml', opts = {}) {
@@ -14,10 +36,9 @@ export async function importScml(text, images, name = 'scml', opts = {}) {
   const spriter = doc0.querySelector('spriter_data')
   if (!spriter) throw new Error('不是 Spriter SCML 文件')
 
-  // 坐标约定：Spriter 原生是「y 向下、角度顺时针」；
-  // 但本仓库里由 spinekit 从 Spine 转出的 SCML 沿用了 Spine 的 y 向上/逆时针。
+  // Spriter 原生坐标 Y 向上，兼容旧 OSSA 导出的 Y 向下文件。
   const generator = (spriter.getAttribute('generator') || '').toLowerCase()
-  const yUp = opts.yDown != null ? !opts.yDown : generator.includes('spinekit')
+  const yUp = opts.yDown != null ? !opts.yDown : !generator.startsWith('ossa')
   const sy = yUp ? 1 : -1
 
   // 文件夹 / 文件
@@ -37,192 +58,150 @@ export async function importScml(text, images, name = 'scml', opts = {}) {
     }
   }
 
-  const entity = spriter.querySelector('entity')
-  if (!entity) throw new Error('SCML 里没有 entity')
-  const animations = Array.from(entity.querySelectorAll(':scope > animation'))
+  const entities = [...spriter.querySelectorAll(':scope > entity')]
+  const wanted = opts.entity == null ? null : String(opts.entity)
+  const entity = wanted == null ? entities[0] :
+    entities.find(e => e.getAttribute('name') === wanted) || entities.find(e => e.getAttribute('id') === wanted)
+  if (!entity) throw new Error('SCML 里没有 entity ' + (wanted ?? ''))
+  const characterMaps = [...entity.querySelectorAll(':scope > character_map')].map(map => ({
+    id: map.getAttribute('id'), name: map.getAttribute('name'),
+    entries: [...map.querySelectorAll(':scope > map')].map(item => ({
+      folder: item.getAttribute('folder'), file: item.getAttribute('file'),
+      target_folder: item.getAttribute('target_folder'), target_file: item.getAttribute('target_file'),
+    })),
+  }))
+  const replacements = scmlCharacterMap(characterMaps, opts.characterMap)
+  const animations = [...entity.querySelectorAll(':scope > animation')]
   if (!animations.length) throw new Error('SCML 里没有 animation')
 
-  // 用第一个动画确定骨架结构（bone_ref / object_ref 在 mainline 的 key 里）
-  const first = animations[0]
-  const firstKey = first.querySelector('mainline > key') || first.querySelector('mainline key')
-  const boneRefs = firstKey ? Array.from(firstKey.querySelectorAll('bone_ref')) : []
-  const objRefs = firstKey ? Array.from(firstKey.querySelectorAll('object_ref')) : []
-  const timelines = new Map()
-  for (const tl of Array.from(first.querySelectorAll(':scope > timeline'))) {
-    timelines.set(tl.getAttribute('id'), tl)
-  }
-
   const doc = {
-    skeleton: { spine: '3.8.75', width: 400, height: 400, fps: 30 },
-    bones: [{ name: 'root' }],
-    slots: [],
-    skins: [{ name: 'default', attachments: {} }],
-    animations: {},
-    __source: 'scml',
+    skeleton: { spine: '4.2.0', width: 400, height: 400, fps: 30 },
+    bones: [{ name: 'root' }], slots: [], skins: [{ name: 'default', attachments: Object.create(null) }],
+    animations: Object.create(null), __source: 'scml', __editor: { version: 1 },
   }
-  const assets = new Assets()
-
-  // 骨骼
-  const boneByRef = new Map()
-  const scmlSetup = new Map()
-  for (const br of boneRefs) {
-    const refId = br.getAttribute('id')
-    const parentRef = br.getAttribute('parent')
-    const tl = timelines.get(br.getAttribute('timeline'))
-    const key0 = tl && tl.querySelector('key')
-    const boneEl = key0 && key0.querySelector('bone')
-    const boneName = br.getAttribute('name') || `bone_${refId}`
-    const parentBone = parentRef && parentRef !== '-1' ? boneByRef.get(parentRef) : null
-    // 根骨骼复用已有的 root，避免出现 root_1
-    if (!parentBone && boneName === 'root' && doc.bones.length === 1 && doc.bones[0].name === 'root') {
-      boneByRef.set(refId, 'root')
-      scmlSetup.set('root', { x: 0, y: 0, angle: 0, sx: 1, sy: 1 })
-      continue
+  const assets = new Assets(), warnings = new Set()
+  const bones = new Map(), objects = new Map()
+  const fileNames = new Map()
+  const pose = el => ({
+    x: num(el.getAttribute('x')), y: sy * num(el.getAttribute('y')), rotation: sy * num(el.getAttribute('angle')),
+    scaleX: num(el.getAttribute('scale_x'), 1), scaleY: num(el.getAttribute('scale_y'), 1),
+  })
+  const clock = el => num(el.getAttribute('time')) / 1000
+  function register(rec, el) {
+    const source = (el.getAttribute('folder') || '0') + ':' + el.getAttribute('file')
+    const id = replacements.has(source) ? replacements.get(source) : source
+    if (id === null) return null
+    const file = files.get(id)
+    if (!file?.name) { warnings.add('找不到图片 ' + id); return null }
+    let path = file.name.replace(/\.[^.]+$/, '')
+    if (fileNames.has(path) && fileNames.get(path) !== id) path += '_' + id.replace(':', '_')
+    fileNames.set(path, id)
+    const x = (0.5 - num(el.getAttribute('pivot_x'), file.pivotX)) * file.width
+    const y = sy * (0.5 - num(el.getAttribute('pivot_y'), file.pivotY)) * file.height
+    const table = doc.skins[0].attachments[rec.slot.name]
+    const same = table[path]
+    const att = same && (same.x !== x || same.y !== y) ? path + '_pivot_' + x + '_' + y : path
+    if (!table[att]) table[att] = { type: 'region', path, width: file.width, height: file.height, x, y }
+    if (!assets.images.has(path)) {
+      const image = images?.get(file.folder + '/' + file.name) || images?.get(file.name) || images?.get(file.name.split('/').pop())
+      if (image) assets.addImage(path, image)
+      else warnings.add('缺少图片 ' + file.name)
     }
-    const rawSetup = {
-      x: num(boneEl && boneEl.getAttribute('x'), 0),
-      y: num(boneEl && boneEl.getAttribute('y'), 0),
-      angle: num(boneEl && boneEl.getAttribute('angle'), 0),
-      sx: num(boneEl && boneEl.getAttribute('scale_x'), 1),
-      sy: num(boneEl && boneEl.getAttribute('scale_y'), 1),
-    }
-    const b = {
-      name: uniqueBoneName(doc, boneName),
-      parent: parentBone || 'root',
-      x: rawSetup.x,
-      // y / 角度按文件约定取反
-      y: sy * rawSetup.y,
-      rotation: sy * rawSetup.angle,
-      scaleX: rawSetup.sx,
-      scaleY: rawSetup.sy,
-      length: 0,
-    }
-    doc.bones.push(b)
-    scmlSetup.set(b.name, rawSetup)
-    boneByRef.set(refId, b.name)
+    return att
   }
 
-  // 精灵物件 → 每件一根骨骼 + 插槽 + 区域附件
-  const objByRef = new Map()
-  for (const or of objRefs) {
-    const refId = or.getAttribute('id')
-    const parentRef = or.getAttribute('parent')
-    const tl = timelines.get(or.getAttribute('timeline'))
-    const key0 = tl && tl.querySelector('key')
-    const objEl = key0 && (key0.querySelector('object') || key0.querySelector('sprite'))
-    const fileRef = objEl && objEl.getAttribute('file')
-    const fileInfo = fileRef != null ? files.get((objEl.getAttribute('folder') || '0') + ':' + fileRef) : null
-    if (!fileInfo) continue
-    const fileBase = String(fileInfo.name || '').split('/').pop().replace(/\.[^.]+$/, '')
-    const displayName = (or.getAttribute('name') || fileBase || fileInfo.folder || 'sprite').replace(/[\\/]+/g, '_')
-    const boneName = uniqueBoneName(doc, displayName + '_b')
-    const px = fileInfo.pivotX, py = fileInfo.pivotY
-    const rawX = num(objEl.getAttribute('x'), 0) + (0.5 - px) * fileInfo.width
-    const rawY = num(objEl.getAttribute('y'), 0) + (0.5 - py) * fileInfo.height
-    const rawAngle = num(objEl.getAttribute('angle'), 0)
-    const b = {
-      name: boneName,
-      parent: (parentRef && parentRef !== '-1' ? (boneByRef.get(parentRef) || 'root') : 'root'),
-      x: rawX,
-      y: sy * rawY,
-      rotation: sy * rawAngle,
-      scaleX: num(objEl.getAttribute('scale_x'), 1),
-      scaleY: num(objEl.getAttribute('scale_y'), 1),
-      length: 0,
-    }
-    doc.bones.push(b)
-    const slotName = uniqueSlotName(doc, or.getAttribute('name') || fileInfo.name || displayName)
-    const attName = fileInfo.name.replace(/\.[^.]+$/, '')
-    doc.slots.push({ name: slotName, bone: boneName, attachment: attName, color: 'ffffffff', blend: 'normal' })
-    doc.skins[0].attachments[slotName] = {
-      [attName]: { type: 'region', path: attName, x: 0, y: 0, width: fileInfo.width, height: fileInfo.height },
-    }
-    objByRef.set(refId, { bone: b, slot: slotName, att: attName, fileInfo, raw: { x: rawX, y: rawY, angle: rawAngle, sx: num(objEl.getAttribute('scale_x'), 1), sy: num(objEl.getAttribute('scale_y'), 1) } })
-    // 图片
-    const key = (fileInfo.folder ? fileInfo.folder + '/' : '') + fileInfo.name
-    const img = images.get(key) || images.get(fileInfo.name) || images.get(fileInfo.name.split('/').pop())
-    if (img && !assets.regions.has(attName)) {
-      assets.addImage(attName, img)
-    }
-  }
-
-  // 动画
-  for (const anim of animations) {
-    const animName = anim.getAttribute('name') || 'anim'
-    const length = num(anim.getAttribute('length'), 1000) / 1000
-    const animTl = new Map()
-    for (const tl of Array.from(anim.querySelectorAll(':scope > timeline'))) animTl.set(tl.getAttribute('id'), tl)
-    const out = { duration: length }
-    // 骨骼
-    const boneTracks = {}
-    const animKey = anim.querySelector('mainline > key') || anim.querySelector('mainline key')
-    const animBoneRefs = animKey ? Array.from(animKey.querySelectorAll('bone_ref')) : []
-    for (const br of animBoneRefs) {
-      const refId = br.getAttribute('id')
-      const rec = boneByRef.get(refId)
-      if (!rec) continue
-      const boneDoc = doc.bones.find((b) => b.name === rec)
-      const tl = animTl.get(br.getAttribute('timeline'))
-      if (!tl) continue
-      const keys = Array.from(tl.querySelectorAll(':scope > key'))
-      if (!keys.length) continue
-      const tracks = {}
-      const ss = scmlSetup.get(rec) || { x: 0, y: 0, angle: 0, sx: 1, sy: 1 }
-      for (const k of keys) {
-        const el = k.querySelector('bone') || k.querySelector('object')
+  // 按时间轴名称跨动作匹配，引用 id 只在各自 mainline 关键帧中生效。
+  const clips = animations.map(anim => {
+    const byId = new Map([...anim.querySelectorAll(':scope > timeline')].map(tl => [tl.getAttribute('id'), tl]))
+    const timelineKeys = new Map([...byId].map(([id, tl]) =>
+      [id, new Map([...tl.querySelectorAll(':scope > key')].map(k => [k.getAttribute('id'), k]))]))
+    const frames = [...anim.querySelectorAll('mainline > key')].map(key => {
+      const refs = new Map()
+      const sprites = new Map()
+      for (const ref of key.querySelectorAll('bone_ref,object_ref')) {
+        const id = ref.getAttribute('timeline'), timeline = byId.get(id)
+        if (!timeline) continue
+        const isBone = ref.localName === 'bone_ref'
+        const keyId = ref.getAttribute('key') ?? '0'
+        const label = ref.getAttribute('name') || timeline.getAttribute('name') || (isBone ? 'bone_' : 'slot_') + id
+        const refKey = timelineKeys.get(id).get(keyId)
+        const el = refKey?.querySelector(isBone ? 'bone,object' : 'object,sprite')
         if (!el) continue
-        const t = num(k.getAttribute('time'), 0) / 1000
-        const push = (track, obj) => { (tracks[track] = tracks[track] || []).push({ time: t, ...obj }) }
-        if (el.hasAttribute('x') || el.hasAttribute('y')) push('translate', { x: num(el.getAttribute('x'), 0) - ss.x, y: sy * (num(el.getAttribute('y'), 0) - ss.y) })
-        if (el.hasAttribute('angle')) push('rotate', { angle: sy * (num(el.getAttribute('angle'), 0) - ss.angle) })
-        if (el.hasAttribute('scale_x') || el.hasAttribute('scale_y')) {
-          push('scale', { x: num(el.getAttribute('scale_x'), 1) / (ss.sx || 1), y: num(el.getAttribute('scale_y'), 1) / (ss.sy || 1) })
+        const parent = refs.get(ref.getAttribute('parent'))?.bone.name || 'root'
+        if (isBone) {
+          if (!bones.has(label)) {
+            const bone = label === 'root' ? doc.bones[0] : { name: uniqueBoneName(doc, label), parent }
+            Object.assign(bone, pose(el))
+            if (bone !== doc.bones[0]) doc.bones.push(bone)
+            bones.set(label, { bone, label })
+          }
+          refs.set(ref.getAttribute('id'), { ...bones.get(label), timeline })
+        } else {
+          if (!objects.has(label)) {
+            const bone = { name: uniqueBoneName(doc, label + '_b'), parent, ...pose(el) }
+            const slot = { name: uniqueSlotName(doc, label), bone: bone.name, attachment: null, color: 'ffffffff' }
+            doc.bones.push(bone)
+            doc.slots.push(slot)
+            doc.skins[0].attachments[slot.name] = Object.create(null)
+            objects.set(label, { bone, slot })
+          }
+          const rec = objects.get(label)
+          if (rec.bone.parent !== parent) warnings.add(label + ' 的动态父级按首次出现时的父级处理')
+          sprites.set(label, { ...rec, timeline, attachment: register(rec, el), z: num(ref.getAttribute('z_index')) })
         }
       }
-      if (Object.keys(tracks).length) boneTracks[rec] = tracks
-    }
-    // 精灵物件
-    const slotTracks = {}
-    const animObjRefs = animKey ? Array.from(animKey.querySelectorAll('object_ref')) : []
-    for (const or of animObjRefs) {
-      const refId = or.getAttribute('id')
-      const rec = objByRef.get(refId)
-      if (!rec) continue
-      const tl = animTl.get(or.getAttribute('timeline'))
-      if (!tl) continue
-      const keys = Array.from(tl.querySelectorAll(':scope > key'))
-      if (!keys.length) continue
-      const tracks = {}
-      const setup = rec.bone
-      for (const k of keys) {
-        const el = k.querySelector('object') || k.querySelector('sprite')
-        if (!el) continue
-        const t = num(k.getAttribute('time'), 0) / 1000
-        const push = (track, obj) => { (tracks[track] = tracks[track] || []).push({ time: t, ...obj }) }
-        const px = rec.fileInfo.pivotX, py = rec.fileInfo.pivotY
-        const rawX = num(el.getAttribute('x'), 0) + (0.5 - px) * rec.fileInfo.width
-        const rawY = num(el.getAttribute('y'), 0) + (0.5 - py) * rec.fileInfo.height
-        if (el.hasAttribute('x') || el.hasAttribute('y')) push('translate', { x: rawX - rec.raw.x, y: sy * (rawY - rec.raw.y) })
-        if (el.hasAttribute('angle')) push('rotate', { angle: sy * (num(el.getAttribute('angle'), 0) - rec.raw.angle) })
-        if (el.hasAttribute('scale_x') || el.hasAttribute('scale_y')) {
-          push('scale', { x: num(el.getAttribute('scale_x'), 1) / (rec.raw.sx || 1), y: num(el.getAttribute('scale_y'), 1) / (rec.raw.sy || 1) })
-        }
-        const alpha = el.getAttribute('alpha') != null ? el.getAttribute('alpha') : el.getAttribute('a')
-        if (alpha != null) {
-          const a = Math.round(num(alpha, 1) * 255).toString(16).padStart(2, '0')
-          push('color', { color: 'ffffff' + a })
-        }
-      }
-      if (tracks.translate || tracks.rotate || tracks.scale) boneTracks[rec.bone.name] = { ...(boneTracks[rec.bone.name] || {}), ...tracks }
-      if (tracks.color) slotTracks[rec.slot] = { color: tracks.color }
-    }
-    if (Object.keys(boneTracks).length) out.bones = boneTracks
-    if (Object.keys(slotTracks).length) out.slots = slotTracks
-    doc.animations[animName] = out
-  }
+      return { time: clock(key), refs, sprites }
+    })
+    return { anim, frames }
+  })
 
-  // 用图片作为独立纹理（不是图集）
-  return { doc, assets, name }
+  for (const { anim, frames } of clips) {
+    const out = { duration: num(anim.getAttribute('length'), 1000) / 1000, bones: Object.create(null), slots: Object.create(null) }
+    const seen = new Set()
+    for (const frame of frames) for (const record of [...frame.refs.values(), ...frame.sprites.values()]) {
+      const { timeline, bone, slot } = record
+      if (seen.has(timeline)) continue
+      seen.add(timeline)
+      const tracks = { translate: [], rotate: [], scale: [] }, alpha = []
+      for (const k of timeline.querySelectorAll(':scope > key')) {
+        const el = k.querySelector('bone,object,sprite')
+        if (!el) continue
+        const p = pose(el), type = k.getAttribute('curve_type')
+        const key = { time: clock(k) }
+        if (type === 'instant') key.curve = 'stepped'
+        else if (type === 'bezier') key.curve = [1,2,3,4].map(i => num(k.getAttribute('c' + i)))
+        tracks.translate.push({ ...key, x: p.x - bone.x, y: p.y - bone.y })
+        tracks.rotate.push({ ...key, angle: p.rotation - bone.rotation })
+        tracks.scale.push({ ...key, x: p.scaleX / (bone.scaleX || 1), y: p.scaleY / (bone.scaleY || 1) })
+        if (slot) alpha.push({ ...key, value: num(el.getAttribute('a') ?? el.getAttribute('alpha'), 1) })
+      }
+      out.bones[bone.name] = tracks
+      if (slot) out.slots[slot.name] = { alpha }
+    }
+    for (const [label, { slot }] of objects) {
+      const attachment = []
+      for (const frame of frames) {
+        const name = frame.sprites.get(label)?.attachment ?? null
+        if (!attachment.length || attachment.at(-1).name !== name) attachment.push({ time: frame.time, name })
+      }
+      if (anim === animations[0]) slot.attachment = attachment[0]?.name ?? null
+      if (attachment.length) (out.slots[slot.name] ||= {}).attachment = attachment
+    }
+    let previous = ''
+    for (const frame of frames) {
+      const order = [...frame.sprites.values()].sort((a,b) => a.z - b.z).map(r => r.slot.name)
+      for (const s of doc.slots) if (!order.includes(s.name)) order.push(s.name)
+      const signature = JSON.stringify(order)
+      if (signature === previous) continue
+      previous = signature
+      const offsets = doc.slots.map((s,i) => ({ slot: s.name, offset: order.indexOf(s.name) - i }))
+      if (offsets.some(v => v.offset) || out.drawOrder) (out.drawOrder ||= []).push({ time: frame.time, offsets })
+    }
+    doc.animations[anim.getAttribute('name') || 'anim'] = out
+  }
+  return { doc, assets, name, entity: entity.getAttribute('name') || entity.getAttribute('id'),
+    characterMaps: characterMaps.map(map => map.name || map.id),
+    entities: entities.map(e => e.getAttribute('name') || e.getAttribute('id')), warnings: [...warnings] }
 }
 
 function uniqueBoneName(doc, base) {
@@ -248,199 +227,164 @@ function f(v) { const n = Math.round((v || 0) * 1000) / 1000; return String(n) }
 
 /** 导出 SCML 文本 + 需要的图片 {name, image} 列表 */
 export function exportScml(doc, assets, opts = {}) {
-  const anims = doc.animations || {}
-  const animNames = Object.keys(anims)
-  const bones = doc.bones || []
-  const slots = doc.slots || []
-  const skin = (doc.skins || []).find((s) => s.name === 'default') || (doc.skins || [])[0] || { attachments: {} }
+  return packageScml([encodeEntity(doc, assets, opts, 0, '')])
+}
 
-  // 文件表：每个贴图区域一个 file（导出时按区域裁剪成独立 png）
-  const fileIndex = new Map()
-  const folders = new Map()
-  const textures = []
-  const safeName = (n) => String(n).replace(/[\\/:*?"<>|]+/g, '_')
-  const reg = (name, wantW, wantH) => {
-    if (fileIndex.has(name)) return fileIndex.get(name)
-    const r = assets.findRegion(name)
-    const img = assets.findImage(name)
-    if (!r && !img) return null
-    const w = wantW || (r ? r.originalWidth || r.width : img.width)
-    const h = wantH || (r ? r.originalHeight || r.height : img.height)
-    const folderName = (r && r.page) || 'images'
-    if (!folders.has(folderName)) folders.set(folderName, folders.size)
-    const folderId = folders.get(folderName)
-    const id = fileIndex.size
-    const fileName = safeName(wantW ? name : name) + '.png'
-    fileIndex.set(name, { folderId, fileId: id, width: w, height: h, fileName })
-    if (r) {
-      const page = assets.pages.get(r.page)
-      if (page && page.image) textures.push({ name: fileName, image: page.image, crop: { x: r.x, y: r.y, w: r.width, h: r.height } })
-    } else if (img) {
-      textures.push({ name: fileName, image: img.image, crop: { x: 0, y: 0, w: img.width, h: img.height } })
+/** 每个皮肤组合生成一个可独立选择的 Spriter 实体，文件编号在各自文件夹内生效。 */
+export function exportScmlVariants(doc, assets, opts = {}) {
+  const skins = new Set((doc.skins || []).map(s => s.name))
+  const variants = opts.variants ?? [...skins]
+  if (!Array.isArray(variants) || !variants.length) throw new Error('请至少选择一种皮肤组合')
+  const names = new Set()
+  const entities = variants.map((variant, id) => {
+    const { name, skinLayers } = typeof variant === 'string' ? { name: variant, skinLayers: [variant] } : variant
+    if (!name || names.has(name)) throw new Error('SCML 实体名称为空或重复 ' + name)
+    if (!Array.isArray(skinLayers) || !skinLayers.length || skinLayers.some(layer => !skins.has(layer))) {
+      throw new Error('SCML 实体指定的皮肤不存在 ' + name)
     }
-    return fileIndex.get(name)
+    names.add(name)
+    return encodeEntity(doc, assets, { ...opts, entityName: name, skinLayers }, id, 'entity_' + id + '_')
+  })
+  return packageScml(entities)
+}
+
+function packageScml(entities) {
+  const text = ['<?xml version="1.0" encoding="UTF-8"?>', '<spriter_data scml_version="1.0" generator="Shadow Dance">',
+    ...entities.map(e => e.folder), ...entities.map(e => e.entity), '</spriter_data>'].join('\n')
+  return { text, textures: entities.flatMap(e => e.textures), warnings: [...new Set(entities.flatMap(e => e.warnings))] }
+}
+
+function encodeEntity(doc, assets, opts, entityId, prefix) {
+  const sk = new Skeleton(doc)
+  sk.setSkinLayers(opts.skinLayers || ['default'])
+  const textures = [], files = [], byName = new Map(), used = new Set(), warnings = new Set()
+  for (const k of ['ik','transform','path','physics']) if (doc[k]?.length) warnings.add(k+' 约束不会写入可编辑 SCML')
+  if (doc.studio?.drivers?.length || doc.studio?.transitions?.length || doc.studio?.shots?.length) warnings.add('驱动、交互与镜头数据仅保留在影舞工程中')
+  function register(key, title, width, height, image, crop) {
+    if (byName.has(key)) return byName.get(key)
+    let name = prefix + String(title).replace(/[\\/:*?"<>|]+/g, '_') + '.png'
+    while (used.has(name)) name = '_' + name
+    used.add(name)
+    const id = files.length
+    files.push('    <file id="' + id + '" name="' + esc(name) + '" width="' + width + '" height="' + height + '" pivot_x="0.5" pivot_y="0.5"/>')
+    textures.push({ name, image, crop })
+    byName.set(key, id)
+    return id
   }
 
-  // 收集附件（区域与网格都按精灵导出）
-  const attachments = []
-  for (const slot of slots) {
-    const atts = (skin.attachments || {})[slot.name] || {}
-    const name = slot.attachment
-    const att = name && atts[name]
-    if (!att) continue
-    if (att.type && !['region', 'mesh', 'linkedmesh'].includes(att.type)) continue
-    const regionName = att.path || name
-    const info = reg(regionName, att.width, att.height)
-    if (!info) continue
-    attachments.push({
-      slot, att, name, info,
-      local: { x: att.x || 0, y: att.y || 0, rot: att.rotation || 0, sx: att.scaleX == null ? 1 : att.scaleX, sy: att.scaleY == null ? 1 : att.scaleY },
-    })
-  }
-  const attLocalMap = new Map(attachments.map((a) => [a.slot.name, a.local]))
-
-  // 网格烘焙：把网格按当前位置栅格化成一张精灵图（SCML 没有网格概念）
-  if (opts.meshBake) {
-    try {
-      const skel = new Skeleton(doc)
-      skel.updateWorldTransform()
-      for (const a of attachments) {
-        if (!a.att || a.att.type !== 'mesh') continue
-        const baked = bakeMeshToSprite(a.att, assets, skel, a.slot)
-        if (!baked || !baked.canvas) continue
-        const folderName = 'baked'
-        if (!folders.has(folderName)) folders.set(folderName, folders.size)
-        const folderId = folders.get(folderName)
-        const fileId = fileIndex.size
-        const fileName = safeName(a.slot.name) + '_baked.png'
-        fileIndex.set('__baked__' + a.slot.name, { folderId, fileId, width: baked.width, height: baked.height, fileName })
-        textures.push({ name: fileName, image: baked.canvas, crop: null })
-        a.info = { folderId, fileId, width: baked.width, height: baked.height, fileName }
-        a.local = { x: baked.x, y: baked.y, rot: 0, sx: 1, sy: 1 }
-        a.baked = true
-        a.world = { x: baked.x, y: baked.y }
+  sk.resetPose()
+  sk.updateWorldTransform()
+  const slots = []
+  for (const slot of sk.slots) {
+    const variants = new Map()
+    for (const layer of sk.skinLookupOrder) {
+      const skin = doc.skins.find(s => s.name === layer)
+      for (const [key, item] of Object.entries(skin?.attachments?.[slot.name] || {})) {
+        if (variants.has(key) || !['region','mesh','linkedmesh'].includes(item.type || 'region')) continue
+        const path = item.path || key
+        if (item.type==='mesh' || item.type==='linkedmesh') warnings.add(slot.name+'/'+key+' 会转成静态精灵。动态形变请用 PNG × FPS 模式')
+        if (opts.meshBake && item.type === 'mesh') {
+          const baked = bakeMeshToSprite({ ...item, path }, assets, sk, slot)
+          if (baked) {
+            const id = register(item, slot.name + '_' + key + '_baked', baked.width, baked.height, baked.canvas, null)
+            variants.set(key, { id, x: baked.x, y: baked.y, baked: true })
+            continue
+          }
+        }
+        const r = assets.findRegion(path)
+        const image = r ? assets.pages.get(r.page) : assets.findImage(path)
+        if (!image?.image) { warnings.add('缺少贴图 ' + path); continue }
+        const width = r?.originalWidth || image.width, height = r?.originalHeight || image.height
+        let src = image.image, crop = { x: r?.x || 0, y: r?.y || 0, w: width, h: height }
+        if (r && (r.rotate || r.width !== width || r.height !== height)) {
+          src = regionToCanvas(r, image).canvas
+          crop = { x: 0, y: 0, w: src.width, h: src.height }
+        }
+        const id = register(path, path, width, height, src, crop)
+        variants.set(key, { id, x: item.x, y: item.y, rotation: item.rotation,
+          scaleX: (item.scaleX ?? 1) * ((item.width || width) / width), scaleY: (item.scaleY ?? 1) * ((item.height || height) / height) })
       }
-      attLocalMap.clear()
-      for (const a of attachments) attLocalMap.set(a.slot.name, a.local)
-    } catch (e) {
-      if (typeof console !== 'undefined') console.warn('网格烘焙失败，退回区域近似：', e)
     }
+    if (variants.size) slots.push({ slot, variants })
   }
 
-  // 骨名/ID
-  const boneId = new Map()
-  bones.forEach((b, i) => boneId.set(b.name, i))
-  const slotIndex = new Map()
-  slots.forEach((s, i) => slotIndex.set(s.name, i))
-
-  const lines = []
-  lines.push('<?xml version="1.0" encoding="UTF-8"?>')
-  lines.push('<spriter_data scml_version="1.0" generator="OSSA 骨匠" pixel_art_mode="false">')
-  for (const [folderName, folderId] of folders) {
-    lines.push(`  <folder id="${folderId}" name="${esc(folderName)}">`)
-    for (const [name, info] of fileIndex) {
-      if (info.folderId !== folderId) continue
-      lines.push(`    <file id="${info.fileId}" name="${esc(info.fileName)}" width="${info.width}" height="${info.height}" pivot_x="0.5" pivot_y="0.5"/>`)
-    }
-    lines.push('  </folder>')
-  }
-  lines.push(`  <entity id="0" name="${esc(opts.entityName || 'entity')}">`)
-
-  animNames.forEach((animName, ai) => {
-    const anim = anims[animName]
+  const folder = ['  <folder id="' + entityId + '" name="' + prefix + 'images">', ...files, '  </folder>'].join('\n')
+  const lines = ['  <entity id="' + entityId + '" name="' + esc(opts.entityName || 'entity') + '">']
+  const animations = Object.entries(doc.animations || {})
+  if (!animations.length) animations.push(['setup', {}])
+  for (const [ai, [animName, anim]] of animations.entries()) {
     const times = new Set([0])
-    for (const tracks of Object.values(anim.bones || {})) for (const keys of Object.values(tracks)) for (const k of keys) times.add(k.time || 0)
-    for (const tracks of Object.values(anim.slots || {})) for (const keys of Object.values(tracks)) for (const k of keys) times.add(k.time || 0)
-    const sorted = Array.from(times).sort((a, b) => a - b)
-    const maxT = Math.max(...sorted, 0)
-    // 动画长度必须取「时间轴时长」而不是最后一个关键帧时间：只有 0 帧关键帧的动画也要有完整时长，
-    // 否则在 Spriter 里会变成 1ms 的瞬间循环
-    const durSec = Math.max(opts.duration || 0, animationDuration(anim) || 0, maxT)
-    const durMs = Math.max(1, Math.round(durSec * 1000))
-    lines.push(`    <animation id="${ai}" name="${esc(animName)}" length="${durMs}" looping="true">`)
-    lines.push('      <mainline>')
-    for (const t of sorted) {
-      lines.push(`        <key id="${sorted.indexOf(t)}" time="${Math.round(t * 1000)}">`)
-      bones.forEach((b, bi) => {
-        lines.push(`          <bone_ref id="${bi}" timeline="${bi + 1}" key="${sorted.indexOf(t)}" parent="${b.parent != null ? boneId.get(b.parent) : -1}" name="${esc(b.name)}"/>`)
-      })
-      attachments.forEach(({ slot, baked }, oi) => {
-        const bone = doc.bones.find((b) => b.name === slot.bone)
-        const parentOfBone = bone && bone.parent ? boneId.get(bone.parent) : -1
-        lines.push(`          <object_ref id="${oi}" timeline="${bones.length + oi + 1}" key="${sorted.indexOf(t)}" parent="${baked ? -1 : (parentOfBone == null ? -1 : parentOfBone)}" name="${esc(slot.name)}" z_index="${slotIndex.get(slot.name)}" type="sprite"/>`)
-      })
+    for (const group of [anim.bones, anim.slots, anim.paths, anim.physics]) {
+      for (const tracks of Object.values(group || {})) for (const keys of Object.values(tracks)) {
+        if (Array.isArray(keys)) for (const k of keys) times.add(k.time || 0)
+      }
+    }
+    if (anim.events?.length) warnings.add(animName+' 事件需要在目标端重新设置')
+    for (const list of [anim.drawOrder, ...Object.values(anim.studioInputs || {}), ...Object.values(anim.ik || {}), ...Object.values(anim.transform || {})]) {
+      for (const k of list || []) times.add(k.time || 0)
+    }
+    const duration = animationDuration(anim) || opts.duration || 1
+    const sorted = [...times].sort((a,b) => a - b)
+    const tracks = [...sk.bones.map(b => ({ name: b.name, type: 'bone', frames: [] })),
+      ...slots.map(r => ({ name: r.slot.name, type: 'sprite', frames: [] }))]
+    lines.push(`    <animation id="${ai}" name="${esc(animName)}" length="${Math.max(1, Math.round(duration*1000))}" looping="true">`, '      <mainline>')
+    for (const [index, time] of sorted.entries()) {
+      sk.applyAnimationAtTime(animName, time)
+      const ms = Math.round(time * 1000)
+      lines.push(`        <key id="${index}" time="${ms}">`)
+      for (const bone of sk.bones) {
+        const parent = bone.parent ? ' parent="' + bone.parent.index + '"' : ''
+        lines.push(`          <bone_ref id="${bone.index}" timeline="${bone.index}" key="${index}"${parent}/>`)
+        tracks[bone.index].frames.push({ ms, ...bone.pose })
+      }
+      for (const [oi, { slot, variants }] of slots.entries()) {
+        const entry = variants.get(slot.attachmentName)
+        if (!entry) continue
+        const ti = sk.bones.length + oi, track = tracks[ti]
+        const parent = entry.baked ? '' : ' parent="' + slot.bone.index + '"'
+        const z = sk.drawOrder.indexOf(slot.index)
+        lines.push(`          <object_ref id="${oi}" timeline="${ti}" key="${track.frames.length}"${parent} z_index="${z}"/>`)
+        track.frames.push({ ms, ...entry, alpha: slot.color.a })
+      }
       lines.push('        </key>')
     }
     lines.push('      </mainline>')
-    // 骨骼时间轴
-    bones.forEach((b, bi) => {
-      const tracks = (anim.bones || {})[b.name] || {}
-      lines.push(`      <timeline id="${bi + 1}" name="${esc(b.name)}" object_type="bone">`)
-      const kt = new Set([0])
-      for (const keys of Object.values(tracks)) for (const k of keys) kt.add(k.time || 0)
-      Array.from(kt).sort((a, b2) => a - b2).forEach((t, ki) => {
-        const sample = (track, prop, def) => {
-          const keys = tracks[track]
-          if (!keys || !keys.length) return def
-          const prev = keys.filter((k) => (k.time || 0) <= t + 1e-6)
-          const k = prev.length ? prev[prev.length - 1] : keys[0]
-          return k[prop] == null ? def : k[prop]
-        }
-        const x = (b.x || 0) + sample('translate', 'x', 0)
-        const y = (b.y || 0) + sample('translate', 'y', 0)
-        const ang = (b.rotation || 0) + sample('rotate', 'angle', 0)
-        const sx = (b.scaleX == null ? 1 : b.scaleX) * sample('scale', 'x', 1)
-        const sy = (b.scaleY == null ? 1 : b.scaleY) * sample('scale', 'y', 1)
-        lines.push(`        <key id="${ki}" time="${Math.round(t * 1000)}" spin="1"><bone x="${f(x)}" y="${f(-y)}" angle="${f(-ang)}" scale_x="${f(sx)}" scale_y="${f(sy)}" alpha="1"/></key>`)
-      })
+    for (const [i, track] of tracks.entries()) {
+      if (!track.frames.length) continue
+      lines.push(`      <timeline id="${i}" name="${esc(track.name)}" object_type="${track.type}">`)
+      for (const [j, p] of track.frames.entries()) {
+        const spin = (track.frames[j+1]?.rotation ?? 0) < (p.rotation ?? 0) ? -1 : 1
+        const tag = track.type === 'bone' ? 'bone' : 'object folder="' + entityId + '" file="' + p.id + '" a="' + f(p.alpha) + '"'
+        lines.push(`        <key id="${j}" time="${p.ms}" spin="${spin}"><${tag} x="${f(p.x)}" y="${f(p.y)}" angle="${f(p.rotation)}" scale_x="${f(p.scaleX ?? 1)}" scale_y="${f(p.scaleY ?? 1)}"/></key>`)
+      }
       lines.push('      </timeline>')
-    })
-    // 精灵时间轴
-    attachments.forEach(({ slot, info, baked, world }, oi) => {
-      const tracks = ((anim.slots || {})[slot.name] || {})
-      const btAll = ((anim.bones || {})[slot.bone] || {})
-      const kt = new Set([0])
-      for (const keys of Object.values(tracks)) for (const k of keys) kt.add(k.time || 0)
-      // 精灵的变换跟着骨骼动画走，所以骨骼的关键帧时间也要出键
-      for (const keys of Object.values(btAll)) for (const k of keys) kt.add(k.time || 0)
-      lines.push(`      <timeline id="${bones.length + oi + 1}" name="${esc(slot.name)}" object_type="sprite">`)
-      Array.from(kt).sort((a, b2) => a - b2).forEach((t, ki) => {
-        const bone = doc.bones.find((b) => b.name === slot.bone) || { x: 0, y: 0 }
-        const bt = (anim.bones || {})[slot.bone] || {}
-        const sample = (track, prop, def) => {
-          const keys = bt[track]
-          if (!keys || !keys.length) return def
-          const prev = keys.filter((k) => (k.time || 0) <= t + 1e-6)
-          const k = prev.length ? prev[prev.length - 1] : keys[0]
-          return k[prop] == null ? def : k[prop]
-        }
-        const bx = (bone.x || 0) + sample('translate', 'x', 0)
-        const by = (bone.y || 0) + sample('translate', 'y', 0)
-        const br = (bone.rotation || 0) + sample('rotate', 'angle', 0)
-        const bsx = (bone.scaleX == null ? 1 : bone.scaleX) * sample('scale', 'x', 1)
-        const bsy = (bone.scaleY == null ? 1 : bone.scaleY) * sample('scale', 'y', 1)
-        // 把区域附件自身的位移/旋转/缩放合成进精灵变换
-        const al = attLocalMap.get(slot.name) || { x: 0, y: 0, rot: 0, sx: 1, sy: 1 }
-        const rad = (br * Math.PI) / 180
-        const cos = Math.cos(rad), sin = Math.sin(rad)
-        const ox = al.x * bsx, oy = al.y * bsy
-        const x = bx + cos * ox - sin * oy
-        const y = by + sin * ox + cos * oy
-        const ang = baked ? 0 : br + al.rot
-        const sx = baked ? 1 : bsx * al.sx
-        const sy = baked ? 1 : bsy * al.sy
-        const px = baked ? world.x : x
-        const py = baked ? world.y : y
-        let alpha = 1
-        const ck = (tracks.color || []).filter((k) => (k.time || 0) <= t + 1e-6)
-        if (ck.length) alpha = parseColor(ck[ck.length - 1].color).a
-        lines.push(`        <key id="${ki}" time="${Math.round(t * 1000)}" spin="1"><object folder="${info.folderId}" file="${info.fileId}" x="${f(px)}" y="${f(-py)}" angle="${f(-ang)}" scale_x="${f(sx)}" scale_y="${f(sy)}" alpha="${f(alpha)}"/></key>`)
-      })
-      lines.push('      </timeline>')
-    })
+    }
     lines.push('    </animation>')
-  })
+  }
   lines.push('  </entity>')
-  lines.push('</spriter_data>')
-  return { text: lines.join('\n'), textures }
+  return { folder, entity: lines.join('\n'), textures, warnings: [...warnings] }
+}
+
+// 逐帧透明图保留网格、变形和裁剪的渲染结果，每个动作共用一个角色原点。
+export async function exportBakedScml(state, renderer, opts = {}) {
+  const { files, manifest } = await exportBakedFrames(state, renderer, opts)
+  const { width, height, pivotX, pivotY, scale, clips } = manifest
+  const frames = files.map(({ data }, i) => ({ name: 'frames/frame_' + i + '.png', data }))
+  const lines = ['<?xml version="1.0" encoding="UTF-8"?>','<spriter_data scml_version="1.0" generator="Shadow Dance">',
+    '  <folder id="0" name="frames">']
+  frames.forEach((frame, i) => lines.push(`    <file id="${i}" name="${frame.name}" width="${width}" height="${height}" pivot_x="${pivotX/width}" pivot_y="${1-pivotY/height}"/>`))
+  lines.push('  </folder>', '  <entity id="0" name="' + esc(opts.entityName || state.projectName || 'entity') + '">')
+  let fileId = 0
+  for (const [id, clip] of clips.entries()) {
+    lines.push(`    <animation id="${id}" name="${esc(clip.name)}" length="${Math.max(1, Math.round(clip.duration*1000))}" looping="true">`, '      <mainline>')
+    const objects = []
+    for (let i = 0; i < clip.count; i++) {
+      const time = Math.round(Math.min(clip.duration,i/clip.fps)*1000)
+      lines.push(`        <key id="${i}" time="${time}"><object_ref id="0" timeline="0" key="${i}" z_index="0"/></key>`)
+      objects.push(`        <key id="${i}" time="${time}" curve_type="instant"><object folder="0" file="${fileId++}" scale_x="${1/scale}" scale_y="${1/scale}"/></key>`)
+    }
+    lines.push('      </mainline>', '      <timeline id="0" name="frames" object_type="sprite">', ...objects, '      </timeline>', '    </animation>')
+  }
+  lines.push('  </entity>', '</spriter_data>')
+  return { text: lines.join('\n'), files: frames, manifest }
 }

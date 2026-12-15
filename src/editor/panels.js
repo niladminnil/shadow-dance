@@ -3,8 +3,11 @@ import { parseColor, formatColor, colorCss, colorToHexInput, fmtNum, escapeHtml,
 import { docStats, animationDuration } from '../core/spine.js'
 import { createTranslator, formatDecimal, formatShortcut } from '../i18n/index.js'
 import { editorMessages } from '../i18n/editor.js'
+import { skinComposeMessages } from '../i18n/skin-compose.js'
+import { hierarchyMessages } from '../i18n/hierarchy.js'
 
-const t = createTranslator(editorMessages)
+const t = createTranslator({ ...editorMessages, ...skinComposeMessages })
+const tHierarchy = createTranslator(hierarchyMessages)
 const h = (key, vars) => escapeHtml(t(key, vars))
 
 export const TRACK_LABEL = { rotate: '旋转', translate: '平移', scale: '缩放', shear: '剪切' }
@@ -14,6 +17,8 @@ export class Panels {
     this.state = state
     this.app = app
     this.hierTab = 'bones'
+    this.hierFilter = ''
+    this.hierDoc = state.doc
     this.assetFilter = ''
     this.thumbCache = new Map()
     this.assetSel = null
@@ -50,6 +55,21 @@ export class Panels {
     for (const id of ['hierarchy-body', 'assets-body', 'anim-body']) {
       $(id).addEventListener('keydown', (e) => this.onListKey(e, $(id)))
     }
+    this.hierarchySearch = {
+      bar: $('hierarchy-search'),
+      field: $('hier-search-input'),
+      label: $('hier-search-label'),
+      clear: $('hier-search-clear'),
+      status: $('hier-search-status'),
+      body: $('hierarchy-body'),
+    }
+    const { field, clear } = this.hierarchySearch
+    field.addEventListener('input', () => this.setHierarchyFilter(field.value))
+    field.addEventListener('keydown', (event) => this.onHierarchySearchKey(event))
+    clear.addEventListener('click', () => {
+      field.focus()
+      this.setHierarchyFilter('')
+    })
     $('hier-add').addEventListener('click', () => this.onHierAdd())
     $('anim-add').addEventListener('click', () => {
       const name = this.state.addAnimation()
@@ -61,7 +81,6 @@ export class Panels {
     if (skinSel) {
       skinSel.addEventListener('change', () => {
         this.state.setSkin(skinSel.value)
-        this.renderAll()
       })
     }
     const mixBody = $('mix-body')
@@ -178,26 +197,102 @@ export class Panels {
     }
   }
 
+  setHierarchyFilter(value) {
+    const { body, field } = this.hierarchySearch
+    this.hierFilter = value
+    if (field.value !== value) field.value = value
+    this.renderHierarchy()
+    body.scrollTop = 0
+    if (!value) {
+      const selected = body.querySelector('.row-select[aria-pressed="true"]')
+      if (selected) body.scrollTop = Math.max(0, selected.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom)
+    }
+  }
+
+  onHierarchySearchKey(event) {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.key === 'Escape' && this.hierFilter) {
+      event.preventDefault()
+      this.setHierarchyFilter('')
+      return
+    }
+    const query = hierarchySearchTerm(this.hierFilter)
+    if (event.key !== 'ArrowDown' && !(event.key === 'Enter' && query)) return
+    const { body } = this.hierarchySearch
+    const first = body.querySelector(query ? '[data-hier-match] .row-select' : '.row-select[tabindex="0"]')
+    if (!first) return
+    event.preventDefault()
+    setListTabStop(body, first)
+    first.focus()
+    if (event.key === 'Enter') first.click()
+  }
+
+  renderHierarchySearch(query, matches) {
+    const { bar, field, label, clear, status } = this.hierarchySearch
+    bar.hidden = this.hierTab === 'constraints'
+    if (bar.hidden) return
+    const slots = this.hierTab === 'slots'
+    field.placeholder = tHierarchy(slots ? '筛选插槽' : '筛选骨骼')
+    label.textContent = tHierarchy(slots ? '按名称筛选插槽' : '按名称筛选骨骼')
+    const clearLabel = tHierarchy('清除筛选')
+    clear.title = clearLabel
+    clear.setAttribute('aria-label', clearLabel)
+    clear.disabled = !this.hierFilter
+    const message = query
+      ? (matches ? tHierarchy('匹配 {count} 项', { count: formatDecimal(matches, 0) }) : tHierarchy('没有匹配的名称'))
+      : ''
+    if (status.textContent !== message) status.textContent = message
+  }
+
+  skinOptions() {
+    const { skinLayers, skinOrder, activeSkin } = this.state.skel
+    const combined = skinLayers.length > 1
+    const options = skinOrder.map((name) => {
+      const label = escapeHtml(name)
+      return `<option value="${label}" ${!combined && name === activeSkin ? 'selected' : ''}>${label}</option>`
+    })
+    if (combined) options.unshift(`<option value="" disabled selected>${h('组合外观（{count} 层）', { count: skinLayers.length })}</option>`)
+    return options.join('')
+  }
+
   renderHierarchy() {
     const s = this.state
-    const el = document.getElementById('hierarchy-body')
+    const { body: el, field } = this.hierarchySearch
     if (!s.skel) return
+    if (this.hierDoc !== s.doc) {
+      this.hierDoc = s.doc
+      if (!s.dirty) this.hierFilter = field.value = ''
+    }
+    const query = this.hierTab === 'constraints' ? '' : hierarchySearchTerm(this.hierFilter)
+    let matchCount = 0
     const skinSel = document.getElementById('skin-select')
     if (skinSel) {
-      const skins = s.skel.skinOrder || ['default']
-      skinSel.innerHTML = skins.map((n) => `<option value="${escapeHtml(n)}" ${n === s.skel.activeSkin ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')
-      skinSel.title = t("皮肤（{count}）", { count: skins.length })
+      skinSel.innerHTML = this.skinOptions()
+      skinSel.title = t("皮肤（{count}）", { count: s.skel.skinOrder.length })
     }
+    const compose = document.getElementById('btn-skin-compose')
+    if (compose) compose.hidden = s.skel.skinOrder.length < 2
     let html = '<div class="tree" role="list">'
     if (this.hierTab === 'bones') {
-      const byName = s.skel.boneByName
-      const roots = s.skel.bones.filter((b) => !b.parent)
+      const bones = s.skel.bones
+      const roots = bones.filter((bone) => !bone.parent)
+      const matches = new Set(query ? bones.filter((bone) => hierarchySearchTerm(bone.name).includes(query)) : [])
+      const context = new Set()
+      for (const match of matches) {
+        for (let bone = match; bone && !context.has(bone); bone = bone.parent) context.add(bone)
+      }
+      matchCount = matches.size
       const walk = (b) => {
+        if (query && !context.has(b)) return
         const sel = s.sel.bone === b.name
+        const matched = matches.has(b)
+        const name = escapeHtml(b.name)
+        const title = query && matched ? escapeHtml(hierarchyBonePath(b)) : name
+        const hasChildren = query ? b.children.some((index) => context.has(bones[index])) : b.children.length
         const badge = b.length ? '' : `<span class="row-badge">${h("点")}</span>`
-        html += `<div class="tree-row ${sel ? 'sel' : ''}" data-bone="${escapeHtml(b.name)}" style="--depth:${b.depth || 0}" role="listitem">
-          <button type="button" class="row-select" aria-pressed="${sel}"><span class="twist" aria-hidden="true">${b.children.length ? '▾' : ''}</span>
-          <span class="row-name">${escapeHtml(b.name)}</span>${badge}</button>
+        html += `<div class="tree-row ${sel ? 'sel' : ''}${query && !matched ? ' hier-context' : ''}" data-bone="${name}" ${matched ? 'data-hier-match' : ''} style="--depth:${Math.min(6, b.depth || 0)}" role="listitem">
+          <button type="button" class="row-select" aria-pressed="${sel}" title="${title}"><span class="twist" aria-hidden="true">${hasChildren ? '▾' : ''}</span>
+          <span class="row-name">${name}</span>${badge}</button>
           <span class="row-tools">
             <button data-act="addchild" aria-label="${h("新建子骨骼")}" title="${h("新建子骨骼")}">＋</button>
             <button data-act="del" aria-label="${h("删除骨骼")}" title="${h("删除骨骼")}">×</button>
@@ -205,15 +300,19 @@ export class Panels {
         for (const ci of b.children) walk(s.skel.bones[ci])
       }
       for (const r of roots) walk(r)
-      if (!roots.length) html += `<div class="insp-empty">${h("还没有骨骼。用工具栏「骨骼」工具在视口里拖一下即可创建。")}</div>`
+      if (!query && !roots.length) html += `<div class="insp-empty">${h("还没有骨骼。用工具栏「骨骼」工具在视口里拖一下即可创建。")}</div>`
     } else if (this.hierTab === 'slots') {
       for (const slot of s.skel.slots) {
+        if (query && !hierarchySearchTerm(slot.name).includes(query)) continue
+        matchCount++
         const sel = s.sel.slot === slot.name
         const c = slot.setupColor
         const hid = s.isSlotHidden(slot.name)
-        html += `<div class="tree-row ${sel ? 'sel' : ''} ${hid ? 'slot-hidden' : ''}" data-slot="${escapeHtml(slot.name)}" role="listitem">
-          <button type="button" class="row-select" aria-pressed="${sel}"><span class="swatch" aria-hidden="true" style="background:${colorCss(c)}"></span>
-          <span class="row-name">${escapeHtml(slot.name)}</span>
+        const name = escapeHtml(slot.name)
+        const title = query && slot.bone ? escapeHtml(hierarchyBonePath(slot.bone) + ' › ' + slot.name) : name
+        html += `<div class="tree-row ${sel ? 'sel' : ''} ${hid ? 'slot-hidden' : ''}" data-slot="${name}" ${query ? 'data-hier-match' : ''} role="listitem">
+          <button type="button" class="row-select" aria-pressed="${sel}" title="${title}"><span class="swatch" aria-hidden="true" style="background:${colorCss(c)}"></span>
+          <span class="row-name">${name}</span>
           <span class="row-badge" aria-hidden="true">${escapeHtml(slot.bone ? slot.bone.name : '')}</span></button>
           <button type="button" class="eye ${hid ? 'off' : ''}" data-act="hide" aria-pressed="${!hid}" aria-label="${h("{name}图层可见性", { name: slot.name })}" title="${hid ? t("显示图层") : t("隐藏图层")}">${hid ? '○' : '◉'}</button>
           <span class="row-tools">
@@ -222,7 +321,7 @@ export class Panels {
             <button data-act="del" aria-label="${h("删除插槽")}" title="${h("删除插槽")}">×</button>
           </span></div>`
       }
-      if (!s.skel.slots.length) html += `<div class="insp-empty">${h("没有插槽。选中骨骼后点右上角 ＋ 新建。")}</div>`
+      if (!query && !s.skel.slots.length) html += `<div class="insp-empty">${h("没有插槽。选中骨骼后点右上角 ＋ 新建。")}</div>`
     } else {
       const items = [
         ...s.skel.iks.map((c) => ({ kind: 'IK', c })),
@@ -240,7 +339,9 @@ export class Panels {
       if (!items.length) html += `<div class="insp-empty">${h("没有约束。IK / 变换约束会在导入 Spine 数据时自动识别。")}</div>`
     }
     html += '</div>'
+    if (query && !matchCount) html += `<div class="insp-empty">${escapeHtml(tHierarchy('没有匹配的名称'))}</div>`
     renderPanel(el, html)
+    this.renderHierarchySearch(query, matchCount)
   }
 
   onHierClick(e) {
@@ -256,7 +357,6 @@ export class Panels {
         if (a === 'del') { s.deleteBone(name); this.renderAll(); return }
       }
       s.selectBone(name, e.shiftKey)
-      this.renderHierarchy()
     } else if (row.dataset.slot != null) {
       const name = row.dataset.slot
       if (act) {
@@ -267,7 +367,6 @@ export class Panels {
         if (a === 'down') { s.moveSlot(name, -1); this.renderAll(); return }
       }
       s.selectSlot(name)
-      this.renderHierarchy()
     }
   }
 
@@ -317,7 +416,7 @@ export class Panels {
     const note = document.getElementById('inspector-note')
     note.textContent = ''
     let html = ''
-    if (s.sel.bone) {
+    if (s.sel.bone && (!s.sel.slot || s.sel.activeObject !== 'slot')) {
       const b = s.skel.boneByName.get(s.sel.bone)
       if (!b) { el.innerHTML = ''; return }
       title.textContent = t("骨骼 · ") + b.name
@@ -371,11 +470,10 @@ export class Panels {
       const sk = s.doc.skeleton || {}
       title.textContent = t("属性")
       const st = docStats(s.doc)
-      const skins = s.skel.skinOrder || ['default']
       html += group(t("骨架"), `
         ${rowNums(t("画布尺寸"), [numDoc('skelwidth', sk.width || 0, 1), numDoc('skelheight', sk.height || 0, 1)])}
         ${rowText(t("帧率"), `<input type="number" data-prop="fps" data-scope="doc" value="${sk.fps || 30}" step="1" min="1">`)}
-        ${rowText(t("皮肤"), `<select data-prop="skin" data-scope="doc">${skins.map((n) => `<option value="${escapeHtml(n)}" ${n === s.skel.activeSkin ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select>`)}
+        ${rowText(t("皮肤"), `<select data-prop="skin" data-scope="doc">${this.skinOptions()}</select>`)}
         ${rowText(t("Spine 版本"), `<span class="insp-label">${escapeHtml(sk.spine || '3.8.75')}</span>`)}
       `)
       html += group(t("统计"), `
@@ -390,11 +488,20 @@ export class Panels {
     renderPanel(el, html)
   }
 
+  editableAttachment() {
+    const { skel, sel } = this.state
+    const slot = skel.slotByName.get(sel.slot)
+    return slot && skel.getAttachment(slot.index, slot.attachmentName)
+  }
+
   attachmentForm(att, slot) {
     const s = this.state
     const regions = s.assets.regionList
     const type = att.type || 'region'
-    let html = ''
+    const source = s.skel.attachmentSource.get(s.skel.getAttachment(slot.index, slot.attachmentName))
+    let html = source && s.skel.skinOrder.length > 1
+      ? rowText(t('来源皮肤'), `<span class="insp-label" title="${escapeHtml(source.skin)}">${escapeHtml(source.skin)}</span>`)
+      : ''
     if (type === 'region' || type === 'mesh' || type === 'linkedmesh') {
       html += rowText(t("贴图区域"), `<select data-prop="attpath" data-scope="att">${[`<option value="">${h("（无 / 白色）")}</option>`, ...regions.map((r) => `<option value="${escapeHtml(r.name)}" ${((att.path || att.__name) === r.name) ? 'selected' : ''}>${escapeHtml(r.name)}</option>`)].join('')}</select>`)
     }
@@ -421,7 +528,6 @@ export class Panels {
       html += `<div class="insp-rows one"><span class="insp-label">${h("顶点")}</span><span>${(att.vertices || []).length / 2}</span></div>`
       html += rowText('', `<button data-act="del-att" style="color:var(--danger)">${h("删除附件")}</button>`)
     }
-    void slot
     return html
   }
 
@@ -435,7 +541,7 @@ export class Panels {
     if (!s.sel.slot) return
     const slot = s.doc.slots.find((x) => x.name === s.sel.slot)
     if (!slot) return
-    const attName = slot.attachment
+    const attName = s.skel.slotByName.get(slot.name)?.attachmentName
     if (act === 'edit-slice') {
       this.app.editSlice()
       return
@@ -501,7 +607,7 @@ export class Panels {
       return
     }
     if (act === 'alpha-mesh' && attName) {
-      const att = (s.doc.skins.find((x) => x.name === 'default') || s.doc.skins[0]).attachments[slot.name] && s.doc.skins[0].attachments[slot.name][attName]
+      const att = this.editableAttachment()
       const region = s.assets.findRegion((att && (att.path || attName)) || attName)
       if (!region) { s.emit('toast', { text: t("找不到这张图的图集区域"), type: 'err' }); return }
       // 区域附件可直接按轮廓转网格；已是网格则先按原区域重建
@@ -511,16 +617,25 @@ export class Panels {
       else s.emit('toast', { text: t("这张图的 alpha 轮廓为空（全透明？）"), type: 'err' })
       return
     }
-    if (act === 'fit-region' && attName) {
-      const att = (this.state.skel.skins.get('default') || new Map()).get(slot.name)?.[attName]
-      const region = s.assets.findRegion(att && (att.path || attName))
-      if (!att) return
-      s.beginEdit("重置区域尺寸")
-      att.x = 0; att.y = 0; att.rotation = 0; att.scaleX = 1; att.scaleY = 1
-      if (region) { att.width = region.originalWidth || region.width; att.height = region.originalHeight || region.height }
-      s.endEdit()
-      s.rebuild()
-      this.renderAll()
+    if (act === 'fit-region') {
+      const att = this.editableAttachment()
+      if (!att || (att.type && att.type !== 'region')) return
+      const runtime = s.skel.slotByName.get(slot.name)
+      const shown = s.skel.currentAttachment(runtime)
+      if (!shown) return
+      const path = shown.path || runtime.attachmentName
+      const region = s.assets.findRegion(path)
+      const image = region ? null : s.assets.findImage(path)
+      const width = region?.originalWidth || region?.width || image?.width
+      const height = region?.originalHeight || region?.height || image?.height
+      if (!width || !height) return
+      s.commit('重置区域尺寸', () => {
+        att.width = width
+        att.height = height
+      })
+      s.applyPose()
+      s.emit('view')
+      s.emit('sel')
     }
   }
 
@@ -532,12 +647,13 @@ export class Panels {
     const startX = event.clientX
     const start = input.valueAsNumber
     if (!Number.isFinite(start)) return
+    const preview = scope === 'bone' && prop !== 'length' && this.state.animName && !this.state.autoKey
     let dragging = false
     const move = (e) => {
       const dx = e.clientX - startX
       if (!dragging) {
         if (Math.abs(dx) < 4) return
-        this.state.beginEdit("调整数值")
+        if (!preview) this.state.beginEdit("调整数值")
         dragging = true
       }
       const next = Math.round((start + dx * step * (e.shiftKey ? 0.1 : 1)) * 10000) / 10000
@@ -547,7 +663,7 @@ export class Panels {
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', release)
       window.removeEventListener('blur', release)
-      if (dragging) this.state.endEdit()
+      if (dragging && !preview) this.state.endEdit()
     }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', release)
@@ -557,7 +673,7 @@ export class Panels {
   applyNum(scope, prop, v) {
     const s = this.state
     if (scope === 'bone' && s.sel.bone) {
-      s.setBonePose(s.sel.bone, prop, v, { key: true })
+      s.setBonePose(s.sel.bone, prop, v)
       s.emit('sel')
     } else if (scope === 'slot' && s.sel.slot) {
       const slot = s.doc.slots.find((x) => x.name === s.sel.slot)
@@ -570,12 +686,11 @@ export class Panels {
         s.emit('sel')
       }
     } else if (scope === 'att' && s.sel.slot) {
-      const slot = s.doc.slots.find((x) => x.name === s.sel.slot)
-      const skin = s.doc.skins.find((x) => x.name === 'default') || s.doc.skins[0]
-      const att = skin && skin.attachments[s.sel.slot] && skin.attachments[s.sel.slot][slot.attachment]
+      const att = this.editableAttachment()
       if (!att) return
       att[prop] = v
       s.applyPose()
+      s.emit('view')
       s.emit('sel')
     } else if (scope === 'doc') {
       const sk = s.doc.skeleton
@@ -594,9 +709,10 @@ export class Panels {
     if (el.classList.contains('num')) {
       const value = el.valueAsNumber
       if (!Number.isFinite(value)) { this.renderInspector(); return }
-      s.beginEdit("调整数值")
+      const preview = scope === 'bone' && prop !== 'length' && s.animName && !s.autoKey
+      if (!preview) s.beginEdit("调整数值")
       this.applyNum(scope, prop, value)
-      s.endEdit()
+      if (!preview) s.endEdit()
       return
     }
     if (scope === 'bone' && s.sel.bone) {
@@ -625,21 +741,20 @@ export class Panels {
       s.rebuild()
       this.renderHierarchy()
     } else if (scope === 'att' && s.sel.slot) {
-      const slot = s.doc.slots.find((x) => x.name === s.sel.slot)
-      const skin = s.doc.skins.find((x) => x.name === 'default') || s.doc.skins[0]
-      const att = skin && skin.attachments[s.sel.slot] && skin.attachments[s.sel.slot][slot.attachment]
+      const att = this.editableAttachment()
       if (!att) return
       s.beginEdit("修改附件")
       if (prop === 'attpath') att.path = el.value
       if (prop === 'attclip') att.end = el.value || undefined
       s.endEdit()
       s.applyPose()
+      s.emit('view')
       if (prop === 'attclip') { s.emit('keys'); this.renderInspector(); return }
       s.emit('sel')
     } else if (scope === 'doc') {
       const sk = s.doc.skeleton
       if (prop === 'fps') sk.fps = Math.max(1, parseInt(el.value, 10) || 30)
-      if (prop === 'skin') { s.setSkin(el.value); this.renderAll(); return }
+      if (prop === 'skin') { s.setSkin(el.value); return }
       s.emit('doc')
     }
     if (el.tagName === 'SELECT' || el.type === 'color') this.renderInspector()
@@ -679,7 +794,8 @@ export class Panels {
 
   paintThumbs(root) {
     const s = this.state
-    for (const cv of root.querySelectorAll('canvas.thumb')) {
+    this.thumbObserver?.disconnect()
+    const paint = cv => {
       const key = cv.dataset.thumb
       const [kind, ...rest] = key.split(':')
       const name = rest.join(':')
@@ -694,11 +810,22 @@ export class Panels {
         const im = s.assets.images.get(name)
         if (im && im.image) { src = im.image; sx = 0; sy = 0; sw = im.width; sh = im.height }
       }
-      if (!src) continue
+      if (!src) return
       const scale = Math.min(cv.width / sw, cv.height / sh, 1)
       const w = sw * scale, h = sh * scale
       try { ctx.drawImage(src, sx, sy, sw, sh, (cv.width - w) / 2, (cv.height - h) / 2, w, h) } catch { /* 跨域或未就绪 */ }
     }
+    const thumbs = root.querySelectorAll('canvas.thumb')
+    if (typeof IntersectionObserver === 'undefined') return thumbs.forEach(paint)
+    // The panel can list hundreds of full-size images. Draw each only when visible.
+    this.thumbObserver = new IntersectionObserver((entries, observer) => {
+      if (this.thumbObserver !== observer) return
+      for (const { target, isIntersecting } of entries) if (isIntersecting) {
+        observer.unobserve(target)
+        if (root.contains(target)) paint(target)
+      }
+    })
+    for (const cv of thumbs) this.thumbObserver.observe(cv)
   }
 
   onAssetClick(e) {
@@ -786,6 +913,16 @@ export class Panels {
   }
 }
 
+function hierarchySearchTerm(value) {
+  return String(value ?? '').normalize('NFKC').trim().toLowerCase()
+}
+
+function hierarchyBonePath(bone) {
+  const names = []
+  for (let node = bone; node; node = node.parent) names.push(node.name)
+  return names.reverse().join(' › ')
+}
+
 function setListTabStop(panel, active) {
   for (const control of panel.querySelectorAll('.row-select, .asset-item')) {
     const tabIndex = control === active ? 0 : -1
@@ -818,7 +955,7 @@ function renderPanel(panel, markup) {
   }
   const active = next?.closest('.asset-item, .row-select') || next?.closest('.tree-row, .anim-item')?.querySelector('.row-select')
   setListTabStop(panel, active || panel.querySelector('.row-select[aria-pressed="true"], .asset-item[aria-pressed="true"]')
-    || panel.querySelector('.row-select, .asset-item'))
+    || panel.querySelector('[data-hier-match] .row-select') || panel.querySelector('.row-select, .asset-item'))
   if (restore) (next || panel.querySelector('.row-select[tabindex="0"], .asset-item[tabindex="0"]'))?.focus({ preventScroll: true })
 }
 

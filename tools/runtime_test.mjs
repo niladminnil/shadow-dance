@@ -41,8 +41,10 @@ assert.equal(events.length, 1)
 ok('事件在时间轴跨点时触发一次')
 
 // 2) 循环 & 循环内事件
-S.update(0.6) // 到 1.2 → 回卷，跨 0.5 应再次触发
-assert.ok(events.length >= 2, '循环后事件应再次触发')
+S.update(0.6) // 到 1.2 → 回卷，但第二圈只走了 0.2 秒
+assert.equal(events.length, 1, '未跨过第二圈的 0.5 秒时不能提前发事件')
+S.update(0.3)
+assert.equal(events.length, 2, '跨到第二圈的 0.5 秒时应再次触发一次')
 assert.ok(S.current.time < 1, '循环后时间应回卷')
 ok('循环播放把时间回卷并重放事件')
 

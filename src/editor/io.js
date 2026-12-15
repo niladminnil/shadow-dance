@@ -1,13 +1,15 @@
 // 骨匠 OSSA — 导入 / 导出 / 工程文件
-import { normalizeDoc, serializeDoc, cloneDoc, animationDuration, createEmptyDoc } from '../core/spine.js'
-import { Assets, imageFromBlob, imageFromUrl, normName } from '../core/assets.js'
-import { buildAtlas } from '../core/atlas.js'
+import { normalizeDoc, serializeDoc, cloneDoc, animationDuration, createEmptyDoc, spineExportReport } from '../core/spine.js'
+import { Assets, imageFromBlob, imageFromUrl, normName, originalPng } from '../core/assets.js'
+import { buildAtlas, parseAtlas } from '../core/atlas.js'
 import { packLoosePages, applyMeshUvRemap } from '../core/pack.js'
 import { unzip, zip } from '../core/zip.js'
-import { sniffBytes } from '../core/sniff.js'
+import { isImageName, sniffBytes } from '../core/sniff.js'
 import { parseSkel } from '../core/skel.js'
+import { recommendSkinLayers } from '../core/appearance.js'
 import { importDragonBones, atlasToRegions } from '../core/dragonbones.js'
 import { importScml } from '../core/scml.js'
+import { importParameters } from '../core/parameter-exchange.js'
 import { importSvg, importSvgAsImage, importSvgAsGroups } from '../core/svg.js'
 import { importFla } from '../core/fla.js'
 import { createTranslator } from '../i18n/index.js'
@@ -17,6 +19,78 @@ import { localizeFormat, localizedFormatError, localizedSupportList } from '../i
 const t = createTranslator(editorMessages)
 
 const round4 = (v) => Math.round((v || 0) * 1e4) / 1e4
+
+const spineBinaryFile = /\.skel(?:\.bytes)?$/i
+const spineAtlasFile = /\.atlas(?:\.txt)?$/i
+
+function loadSpineDoc(state, data, assets, name) {
+  const doc = normalizeDoc(data)
+  const skinLayers = recommendSkinLayers(doc)
+  const initialAnimation = skinLayers.some((skin) => skin !== 'default')
+    ? ['idle/idle_0', 'idle'].find((animation) => Object.hasOwn(doc.animations, animation))
+    : undefined
+  state.loadDoc(doc, assets, { name, skinLayers, initialAnimation })
+  return doc
+}
+
+function spineAtlasStem(name) { return name.replace(/(?:-spine\d+|__-?\d+)$/i, '') }
+
+function spinePath(name) { return String(name).replace(/\\/g, '/').replace(/^\.\//, '') }
+
+async function loadSpineAtlas(assets, text, loadPage) {
+  const pageImages = Object.create(null)
+  for (const { name } of parseAtlas(text).pages) {
+    try {
+      const image = await loadPage(name)
+      if (image) pageImages[name] = image
+    } catch (error) {
+      console.warn(t("图集页解码失败"), name, error)
+    }
+  }
+  assets.addAtlas(text, pageImages)
+}
+
+async function selectedSpineAssets(files, projectFile) {
+  const assets = new Assets()
+  const filePath = (file) => spinePath(file.file?.webkitRelativePath || file.name)
+  const skeletonPath = filePath(projectFile)
+  const folder = skeletonPath.slice(0, skeletonPath.lastIndexOf('/') + 1)
+  const stem = baseName(skeletonPath).replace(/\.(?:skel(?:\.bytes)?|json)$/i, '').toLowerCase()
+  const atlases = files.filter((file) => spineAtlasFile.test(file.name))
+  const sameStem = (file) => {
+    const candidate = baseName(file.name).replace(spineAtlasFile, '').toLowerCase()
+    return candidate === stem || candidate === spineAtlasStem(stem)
+  }
+  const atlas = atlases.find((file) => sameStem(file) && filePath(file).toLowerCase().startsWith(folder.toLowerCase()))
+    || atlases.find(sameStem) || (atlases.length === 1 ? atlases[0] : null)
+  const used = new Set()
+  if (atlas) {
+    const atlasPath = filePath(atlas)
+    const atlasFolder = atlasPath.slice(0, atlasPath.lastIndexOf('/') + 1)
+    const atlasText = atlas.bytes ? new TextDecoder().decode(atlas.bytes) : await fileText(atlas.file)
+    await loadSpineAtlas(assets, atlasText, async (page) => {
+      const name = spinePath(page).toLowerCase()
+      const near = (atlasFolder + name).toLowerCase()
+      const exact = files.find((file) => filePath(file).toLowerCase() === near)
+        || files.find((file) => filePath(file).toLowerCase() === name)
+      const matching = exact ? [exact] : files.filter((file) => baseName(file.name).toLowerCase() === baseName(name))
+      if (matching.length !== 1) return null
+      const file = matching[0]
+      const image = await imageFromBlob(file.file)
+      used.add(file)
+      return image
+    })
+  }
+  for (const file of files) {
+    if (used.has(file) || !isImageName(file.name)) continue
+    try {
+      const name = spinePath(file.name)
+      if (!assets.images.has(name)) assets.addImage(name, await imageFromBlob(file.file))
+    } catch { /* Keep the remaining textures available. */ }
+  }
+  return assets
+}
+
 
 // ---------------------------------------------------------------- 文件工具
 export function downloadBlob(name, blob) {
@@ -264,6 +338,14 @@ export async function importFiles(state, files, renderer, opts = {}) {
   }
   const byName = new Map(expanded.map((f) => [f.name.split('/').pop().toLowerCase(), f]))
   const list = expanded
+  if (!opts.dstOnly && list.length===1 && /\.(motion3|exp3)\.json$/i.test(list[0].name)) {
+    const f=list[0]
+    const json=JSON.parse(f.bytes ? new TextDecoder().decode(f.bytes) : await fileText(f.file))
+    const info=importParameters(state,json,f.name)
+    opts.onNative?.()
+    state.emit('toast',{text:'Cubism · '+info.name+' · '+info.parameters+' 参数 '+info.warnings.slice(0,2).join(' / '),type:'ok'})
+    return true
+  }
   const projectFile = list.find((f) => /\.ossa(?:\.json)?$/i.test(f.name))
   if (projectFile && !opts.dstOnly) {
     if (!beforeImport()) return false
@@ -308,33 +390,16 @@ export async function importFiles(state, files, renderer, opts = {}) {
   }
 
   // Spine 二进制 .skel（先按文件头确认，FairyGUI 包也是 .skel 扩展名）
-  const skelFile = list.find((f) => /\.skel$/i.test(f.name))
+  const skelFile = list.find((f) => spineBinaryFile.test(f.name))
   if (skelFile) {
     const bytes = skelFile.bytes || await fileBytes(skelFile.file)
     if (sniffBytes(bytes.slice(0, 256), skelFile.name).format === 'spine-binary') {
       if (!beforeImport()) return false
       try {
         const r = parseSkel(bytes)
-        const base = skelFile.name.split('/').pop().replace(/\.skel$/i, '')
-        const assets = new Assets()
-        const atlasFile = list.find((f) => f.name.split('/').pop().toLowerCase() === (base + '.atlas').toLowerCase()) ||
-          list.find((f) => /\.atlas$/i.test(f.name))
-        if (atlasFile) {
-          const atlasText = atlasFile.bytes ? new TextDecoder().decode(atlasFile.bytes) : await fileText(atlasFile.file)
-          const pageNames = atlasText.split(/\r?\n/).filter((l) => /\.(png|jpe?g|webp)\s*$/i.test(l.trim())).map((l) => l.trim())
-          const pageImages = {}
-          for (const pn of pageNames) {
-            const f = list.find((x) => x.name.split('/').pop().toLowerCase() === pn.split('/').pop().toLowerCase())
-            if (!f) continue
-            try {
-              const img = await imageFromBlob(f.file)
-              pageImages[pn] = img
-              pageImages[pn.split('/').pop()] = img
-            } catch (e) { console.warn(t("图集页解码失败"), pn, e) }
-          }
-          assets.addAtlas(atlasText, pageImages)
-        }
-        state.loadDoc(r.doc, assets, { name: base })
+        const base = baseName(skelFile.name).replace(spineBinaryFile, '')
+        const assets = await selectedSpineAssets(list, skelFile)
+        loadSpineDoc(state, r.doc, assets, base)
         if (renderer) renderer.dropTextures()
         const warn = r.warnings.length ? t("（{count} 条提示）", { count: r.warnings.length }) : ''
         state.emit('toast', {
@@ -351,7 +416,7 @@ export async function importFiles(state, files, renderer, opts = {}) {
   }
 
   // DragonBones（骨架 JSON + 纹理图集 JSON + 贴图）：先按内容识别，避免和 Spine JSON 抢
-  const dragonBones = await tryImportDragonBones(state, list, renderer, beforeImport)
+  const dragonBones = await tryImportDragonBones(state, list, renderer, beforeImport, opts)
   if (dragonBones !== null) return dragonBones
 
   // PSD
@@ -411,16 +476,26 @@ export async function importFiles(state, files, renderer, opts = {}) {
     const images = new Map()
     for (const f of list) {
       if (!/\.(png|jpe?g|webp)$/i.test(f.name)) continue
-      const img = await imageFromBlob(f.file)
+      const img = await imageFromBlob(f.file || new Blob([f.bytes]))
       const rel = f.name.startsWith(baseDir) ? f.name.slice(baseDir.length) : f.name.split('/').pop()
       images.set(rel, img)
       images.set(f.name.split('/').pop(), img)
     }
     try {
-      const res = await importScml(text, images, scml.name.replace(/\.scml$/i, ''))
+      const entities = [...new DOMParser().parseFromString(text, 'application/xml').querySelectorAll('spriter_data > entity')]
+      const labelOf=e=>e.getAttribute('name') || e.getAttribute('id')
+      const choices=entities.map(labelOf)
+      const entity = opts.entity ?? (choices.length > 1 && opts.chooseEntity ? await opts.chooseEntity('Spriter', choices) : choices[0])
+      if (entity === null) return false
+      const selected=entities.find(e=>labelOf(e)===entity || e.getAttribute('id')===String(entity))
+      const maps=Array.from(selected?.querySelectorAll(':scope > character_map') || [],labelOf)
+      const characterMap=opts.characterMap ?? (maps.length && opts.chooseEntity ? await opts.chooseEntity('Spriter · Character Map',['',...maps]) : '')
+      if (characterMap===null) return false
+      const res = await importScml(text, images, scml.name.replace(/\.scml$/i, ''), {entity,characterMap})
       state.loadDoc(res.doc, res.assets, { name: scml.name.replace(/\.scml$/i, '') })
       if (renderer) renderer.dropTextures()
-      state.emit('toast', { text: t("已导入 Spriter 工程（{count} 个动画）", { count: Object.keys(res.doc.animations).length }), type: 'ok' })
+      const info=res.warnings.length ? ' · '+res.warnings.slice(0,3).join(' / ') : ''
+      state.emit('toast', { text: t("已导入 Spriter 工程（{count} 个动画）", { count: Object.keys(res.doc.animations).length })+info, type: 'ok' })
       return true
     } catch (e) {
       console.error(e)
@@ -561,37 +636,8 @@ export async function importFiles(state, files, renderer, opts = {}) {
   }
   if (spineJson) {
     if (!beforeImport()) return false
-    const assets = new Assets()
-    const atlasFile = list.find((f) => lower(f.name).endsWith('.atlas'))
-    if (atlasFile) {
-      const atlasText = atlasFile.bytes ? new TextDecoder().decode(atlasFile.bytes) : await fileText(atlasFile.file)
-      // 页面图片
-      const pageNames = atlasText.split(/\r?\n/).filter((l) => /\.(png|jpe?g|webp)\s*$/i.test(l.trim())).map((l) => l.trim())
-      const pageImages = {}
-      for (const pn of pageNames) {
-        const base = pn.split('/').pop().toLowerCase()
-        let f = byName.get(base)
-        if (!f) f = list.find((x) => lower(x.name).endsWith('/' + base) || lower(x.name) === lower(pn))
-        if (f) {
-          const img = await imageFromBlob(f.file)
-          pageImages[pn] = img
-          pageImages[base] = img
-        }
-      }
-      assets.addAtlas(atlasText, pageImages)
-    }
-    for (const f of list) {
-      if (!/\.(png|jpe?g|webp|gif)$/i.test(f.name)) continue
-      const base = f.name.split('/').pop()
-      if (assets.pages.size && [...assets.pages.values()].some((p) => p.image && normName(pageNameOf(p.name)) === normName(base))) continue
-      if (assets.images.has(base)) continue
-      try {
-        const img = await imageFromBlob(f.file)
-        assets.addImage(base, img)
-      } catch { /* 忽略坏图 */ }
-    }
-    const doc = normalizeDoc(cloneJson(spineJson.data))
-    state.loadDoc(doc, assets, { name: spineJson.file.name.replace(/\.json$/i, '') })
+    const assets = await selectedSpineAssets(list, spineJson.file)
+    const doc = loadSpineDoc(state, spineJson.data, assets, spineJson.file.name.replace(/\.json$/i, ''))
     if (renderer) renderer.dropTextures()
     const st = { bones: (doc.bones || []).length, slots: (doc.slots || []).length, anims: Object.keys(doc.animations || {}).length }
     state.emit('toast', { text: t("已导入 Spine 工程：{bones} 骨骼 / {slots} 插槽 / {anims} 动画", { bones: st.bones, slots: st.slots, anims: st.anims }), type: 'ok' })
@@ -673,10 +719,9 @@ export async function importFiles(state, files, renderer, opts = {}) {
   return false
 }
 
-function pageNameOf(name) { return name }
 
 /** DragonBones：骨架 JSON 里带 armature，纹理表 JSON 里带 frames+meta */
-async function tryImportDragonBones(state, list, renderer, beforeImport) {
+async function tryImportDragonBones(state, list, renderer, beforeImport, opts = {}) {
   const jsons = []
   for (const f of list.filter((x) => /\.json$/i.test(x.name))) {
     try {
@@ -687,27 +732,36 @@ async function tryImportDragonBones(state, list, renderer, beforeImport) {
   const skel = jsons.find((j) => j.data && Array.isArray(j.data.armature) && j.data.armature.length)
   if (!skel) return null
   if (!beforeImport()) return false
-  const atlasJ = jsons.find((j) => j !== skel && j.data && j.data.frames && j.data.meta)
+  const names = skel.data.armature.map(a => a.name)
+  const armature = opts.armature ?? (names.length > 1 && opts.chooseEntity ? await opts.chooseEntity('DragonBones', names) : names[0])
+  if (armature === null) return false
+  const atlases = jsons.filter(j => j !== skel && j.data && ((j.data.frames && j.data.meta) || Array.isArray(j.data.SubTexture)))
+  const used = new Set()
   const base = skel.f.name.split('/').pop().replace(/\.json$/i, '')
   const assets = new Assets()
   const imgFiles = list.filter((f) => /\.(png|jpe?g|webp)$/i.test(f.name))
 
-  let regions = []
-  if (atlasJ) {
-    const warnings = []
-    regions = atlasToRegions(atlasJ.data, warnings)
-    const pageName = (atlasJ.data.meta && atlasJ.data.meta.image) || ''
+  const regions = [], warnings = []
+  for (const atlasJ of atlases) {
+    const pageName = atlasJ.data.meta?.image || atlasJ.data.imagePath || ''
     const pageBase = pageName.split('/').pop().toLowerCase()
     let pageFile = imgFiles.find((f) => f.name.split('/').pop().toLowerCase() === pageBase)
     if (!pageFile && imgFiles.length === 1) pageFile = imgFiles[0]
     if (pageFile) {
       try {
-        const img = await imageFromBlob(pageFile.file)
-        const size = atlasJ.data.meta.size || {}
-        assets.addRegions(regions, [{
+        const img = await imageFromBlob(pageFile.file || new Blob([pageFile.bytes]))
+        used.add(pageFile)
+        const size = atlasJ.data.meta?.size || {w:atlasJ.data.width,h:atlasJ.data.height}
+        if (Array.isArray(atlasJ.data.SubTexture)) {
+          atlasJ.data.width ||= img.width
+          atlasJ.data.height ||= img.height
+        } else atlasJ.data.meta.size={w:size.w || img.width,h:size.h || img.height}
+        const pageRegions = atlasToRegions(atlasJ.data, warnings)
+        regions.push(...pageRegions)
+        assets.addRegions(pageRegions, [{
           name: pageName || pageFile.name, width: size.w || img.width, height: size.h || img.height, image: img.image,
         }])
-        for (const r of regions) {
+        for (const r of pageRegions) {
           const page = assets.pages.get(pageName) || assets.pages.get(pageFile.name)
           if (page && page.image) { r.page = page.name }
         }
@@ -716,19 +770,20 @@ async function tryImportDragonBones(state, list, renderer, beforeImport) {
   }
   // 其余贴图也放进资源库，皮肤里引用独立图片时不至于空白
   for (const f of imgFiles) {
-    if (atlasJ && f === imgFiles.find((x) => x.name.split('/').pop().toLowerCase() === ((atlasJ.data.meta && atlasJ.data.meta.image) || '').toLowerCase())) continue
+    if (used.has(f)) continue
     try {
-      const img = await imageFromBlob(f.file)
+      const img = await imageFromBlob(f.file || new Blob([f.bytes]))
       assets.addImage(f.name.split('/').pop(), img)
     } catch { /* 解码失败忽略 */ }
   }
 
   try {
-    const r = importDragonBones(skel.data, atlasJ ? atlasJ.data : null)
+    const r = importDragonBones(skel.data, atlases.map(a => a.data), {armature})
+    r.warnings = [...new Set([...r.warnings,...warnings])]
     r.regions = regions
     state.loadDoc(r.doc, assets, { name: base })
     if (renderer) renderer.dropTextures()
-    const warn = r.warnings.length ? t("（{count} 条提示）", { count: r.warnings.length }) : ''
+    const warn = r.warnings.length ? t("（{count} 条提示）", { count: r.warnings.length })+' '+r.warnings.slice(0,3).join(' / ') : ''
     state.emit('toast', {
       text: t("已导入 DragonBones：{value} / {bones} 骨 / {slots} 槽 / {anims} 动画{value2}", { value: r.armature, bones: r.stats.bones, slots: r.stats.slots, anims: r.stats.anims, value2: warn }),
       type: 'ok',
@@ -737,19 +792,20 @@ async function tryImportDragonBones(state, list, renderer, beforeImport) {
     return true
   } catch (e) {
     state.emit('toast', { text: t("DragonBones 导入失败：{error}", { error: localizedFormatError(e) }), type: 'err' })
-    return null
+    return false
   }
 }
-
-function cloneJson(o) { return JSON.parse(JSON.stringify(o)) }
 
 /** 从 URL 载入（示例工程 / 本地服务器） */
 export async function loadFromUrl(state, url, renderer) {
   const res = await fetch(url)
   if (!res.ok) throw new Error(t("加载失败 {url}", { url }))
-  const data = await res.json()
-  const base = url.slice(0, url.lastIndexOf('/') + 1)
-  const baseName = url.slice(base.length).replace(/\.json.*$/i, '')
+  const location = url.split(/[?#]/, 1)[0]
+  const base = location.slice(0, location.lastIndexOf('/') + 1)
+  const filename = location.slice(base.length)
+  const isBinary = spineBinaryFile.test(filename)
+  const data = isBinary ? parseSkel(await res.arrayBuffer()).doc : await res.json()
+  const baseName = filename.replace(/\.(?:json|skel(?:\.bytes)?)$/i, '')
   const assets = new Assets()
   // 同目录同名 atlas
   for (const atlasName of [baseName + '.atlas', 'skeleton.atlas']) {
@@ -757,20 +813,18 @@ export async function loadFromUrl(state, url, renderer) {
       const ar = await fetch(base + atlasName)
       if (!ar.ok) continue
       const atlasText = await ar.text()
-      const pages = atlasText.split(/\r?\n/).filter((l) => /\.(png|jpe?g|webp)\s*$/i.test(l.trim())).map((l) => l.trim())
-      const pageImages = {}
-      for (const pn of pages) {
-        try {
-          const img = await imageFromUrl(base + pn)
-          pageImages[pn] = img
-        } catch (e) { console.warn(t("页面图加载失败"), pn, e) }
-      }
-      assets.addAtlas(atlasText, pageImages)
+      await loadSpineAtlas(assets, atlasText, (page) => imageFromUrl(base + spinePath(page)))
       break
     } catch { /* 继续 */ }
   }
-  const doc = normalizeDoc(data)
-  state.loadDoc(doc, assets, { name: baseName })
+  const studioSample = location.endsWith('paper-robot/paper-robot.json') && /\?studio=[123]$/.test(url)
+  if (studioSample) (await import('../core/studio-sample.js')).prepareStudioSample(normalizeDoc(data))
+  const particles=studioSample && url.endsWith('?studio=3')
+  const evening=studioSample && (particles || url.endsWith('?studio=2'))
+  if(evening) (await import('../core/evening-sample.js')).eveningSample(data)
+  if(particles) (await import('../core/evening-sample.js')).starlightSample(data)
+  const doc = loadSpineDoc(state, data, assets, particles?'Starlight Courier':evening?'Night Courier':studioSample ? 'paper-robot-studio' : baseName)
+  if (studioSample) { state.skel.setSkinLayers(['default','costume']); state.applyPose() }
   if (renderer) renderer.dropTextures()
   return doc
 }
@@ -994,12 +1048,16 @@ export async function importFramePsdPack(state, psdBytes, metaText, renderer) {
 }
 
 // ---------------------------------------------------------------- 导出
-async function imageToBytes(img) {
+export async function imageToBytes(img) {
+  const source = originalPng(img)
+  if (source) return new Uint8Array(await source.blob.arrayBuffer())
   const c = document.createElement('canvas')
   c.width = img.width || img.naturalWidth
   c.height = img.height || img.naturalHeight
   c.getContext('2d').drawImage(img, 0, 0)
   const blob = await new Promise((res) => c.toBlob(res, 'image/png'))
+  c.width = c.height = 0
+  if (!blob) throw new Error(t("无法编码贴图"))
   return new Uint8Array(await blob.arrayBuffer())
 }
 
@@ -1129,7 +1187,7 @@ async function completeDstParts(entries, file, dir) {
 export async function loadLocalBundle(state, jsonPath, renderer, opts = {}) {
   const dir = dirName(jsonPath)
   const name = baseName(jsonPath)
-  const base = name.replace(/\.(json|skel|ai|pdf|svg|cdr|zip)$/i, '')
+  const base = name.replace(/\.(json|skel(?:\.bytes)?|ai|pdf|svg|cdr|zip)$/i, '')
   const assets = new Assets()
   const beforeImport = importPermission(opts)
   const handleDst = async (group) => {
@@ -1237,8 +1295,18 @@ export async function loadLocalBundle(state, jsonPath, renderer, opts = {}) {
       console.warn(t("CDR 矢量解析失败，尝试整图预览："), e)
     }
   }
-  const isBinary = /\.skel$/i.test(jsonPath)
+  const isBinary = spineBinaryFile.test(jsonPath)
   const data = isBinary ? null : JSON.parse(await localRead(jsonPath))
+  if (data?.app === 'ossa-directory') {
+    if (!beforeImport()) return { cancelled:true }
+    const { readSnapshot } = await import('./directory.js')
+    const revision=state.revision
+    const restored=await readSnapshot(dir,data)
+    if (revision!==state.revision) throw new Error('读取期间工程已变化，请重新打开')
+    await restoreProject(state,restored,renderer,revision)
+    state.snapshotDir=dir
+    return {doc:state.doc,base:state.projectName,dir,native:true}
+  }
   if (data?.app === 'ossa' || /\.ossa(?:\.json)?$/i.test(jsonPath)) {
     if (!beforeImport()) return { cancelled: true }
     await restoreProject(state, data, renderer)
@@ -1249,30 +1317,21 @@ export async function loadLocalBundle(state, jsonPath, renderer, opts = {}) {
   }
 
   let atlasText = null
-  for (const name of [base + '.atlas', 'skeleton.atlas', 'atlas.atlas', base.replace(/-spine\d+$/i, '') + '.atlas']) {
+  const atlasNames = [base, spineAtlasStem(base), 'skeleton', 'atlas']
+  for (const name of new Set(atlasNames.flatMap((name) => [name + '.atlas', name + '.atlas.txt']))) {
     try {
       const t = await localRead(dir + '\\' + name)
       if (t && t.includes('\n')) { atlasText = t; break }
     } catch { /* 试下一个 */ }
   }
-  const pageImages = {}
   if (atlasText) {
-    const pageNames = atlasText.split(/\r?\n/).filter((l) => /\.(png|jpe?g|webp)\s*$/i.test(l.trim())).map((l) => l.trim())
-    for (const pn of pageNames) {
-      try {
-        const img = await imageFromUrl(`/file?path=${encodeURIComponent(dir + '\\' + pn)}`)
-        pageImages[pn] = img
-        pageImages[pn.split('/').pop()] = img
-      } catch (e) { console.warn(t("页面图加载失败"), pn, e) }
-    }
-    assets.addAtlas(atlasText, pageImages)
+    await loadSpineAtlas(assets, atlasText, (name) => imageFromUrl(`/file?path=${encodeURIComponent(dir + '\\' + spinePath(name))}`))
   }
   // Spine 二进制 .skel 的图集已就绪
   if (isBinary) {
-    const { parseSkel } = await import('../core/skel.js')
     const r = parseSkel(await localReadBytes(jsonPath))
     if (!beforeImport()) return { cancelled: true }
-    state.loadDoc(r.doc, assets, { name: base })
+    loadSpineDoc(state, r.doc, assets, base)
     if (renderer) renderer.dropTextures()
     state.emit('toast', {
       text: t("已打开 {version} 二进制工程 {base}（{count} 骨 / {count2} 区域）{value}", { version: r.version, base, count: r.doc.bones.length, count2: assets.regionList.length, value: r.warnings.length ? '，' + r.warnings.length + t(" 条提示") : '' }),
@@ -1281,7 +1340,7 @@ export async function loadLocalBundle(state, jsonPath, renderer, opts = {}) {
     return { doc: state.doc, base, dir }
   }
   if (!beforeImport()) return { cancelled: true }
-  state.loadDoc(data, assets, { name: base })
+  loadSpineDoc(state, data, assets, base)
   if (renderer) renderer.dropTextures()
   state.emit('toast', { text: t("已打开 {base}（{count} 区域）", { base, count: assets.regionList.length }), type: 'ok' })
   return { doc: state.doc, base, dir }
@@ -1289,7 +1348,8 @@ export async function loadLocalBundle(state, jsonPath, renderer, opts = {}) {
 
 /** 导出 Spine 兼容文件（json + atlas + png；默认直接写目录或逐文件，不打包 zip） */
 export async function exportSpine(state, version = '3.8.75', opts = {}) {
-  const doc = serializeDoc(state.doc, { version })
+  const report = spineExportReport(state.doc, version)
+  const doc = serializeDoc(state.doc, { version, strict: opts.strict })
   const pages = atlasPagesFromAssets(state.assets)
   let outPages = pages
   let remap = []
@@ -1323,7 +1383,7 @@ export async function exportSpine(state, version = '3.8.75', opts = {}) {
     }
   }
   files.push({ name: jsonName, data: json })
-  const name = `${state.projectName || 'skeleton'}-spine${version.startsWith('3.8') ? '38' : '42'}.zip`
+  const name = `${state.projectName || 'skeleton'}-spine${version.split('.').slice(0,2).join('')}.zip`
   const bytes = zip(files)
   let delivery = null
   if (opts.download !== false) {
@@ -1341,7 +1401,7 @@ export async function exportSpine(state, version = '3.8.75', opts = {}) {
       })
     }
   }
-  return { name, bytes: bytes.length, fileNames: files.map((f) => f.name), data: bytes, files, version, packed: remap.length, pages: outPages.length, delivery }
+  return { name, bytes: bytes.length, fileNames: files.map((f) => f.name), data: bytes, files, version, packed: remap.length, pages: outPages.length, delivery, report }
 }
 
 /** 导出《饥荒：联机版》可用 zip（anim.bin + build.bin + atlas-*.tex） */
@@ -1361,24 +1421,31 @@ export async function exportDst(state, opts = {}) {
 }
 
 /** 导出工程（自包含 .ossa.json，图片以 base64 内嵌） */
-export async function saveProject(state, opts = {}) {
-  const revision = state.revision
-  const payload = {
+export function projectHeader(state, doc = state.doc) {
+  return {
     app: 'ossa', version: 1, savedAt: new Date().toISOString(),
     name: state.projectName,
-    doc: cloneDoc(state.doc),
+    doc: cloneDoc(doc),
     view: { cam: { ...state.cam }, animName: state.animName, time: state.time, meshFlipV: state.meshFlipV, canvasBackground: state.view.canvasBackground },
-    editor: { hiddenSlots: [...state.hiddenSlots], skin: state.skel.activeSkin },
+    editor: {
+      hiddenSlots: [...state.hiddenSlots],
+      skin: state.skel.activeSkin,
+      skinLayers: [...state.skel.skinLayers],
+    },
     assets: {
       atlasText: state.assets.hasRegions() ? buildAssetsAtlasText(state.assets) : null,
       pages: [],
       images: [],
     },
   }
+}
+export async function saveProject(state, opts = {}) {
+  const revision = state.revision
+  const payload = projectHeader(state)
   // imageToBytes 在第一次 await 前把像素复制到临时画布。
   const encode = async ({ image, ...metadata }) => ({
     ...metadata,
-    image: image ? await blobToDataUrl(await imageToBytes(image)) : null,
+    image: image ? await blobToDataUrl(originalPng(image)?.blob ?? await imageToBytes(image)) : null,
   })
   const [pages, images] = await Promise.all([
     Promise.all([...state.assets.pages.values()].map(encode)),
@@ -1417,7 +1484,8 @@ export async function openProjectFile(state, file, renderer) {
   await restoreProject(state, JSON.parse(await file.text()), renderer)
 }
 
-async function restoreProject(state, data, renderer) {
+async function restoreProject(state, data, renderer, revision) {
+  if (data?.app==='ossa-directory') throw new Error('目录工程请通过「文件 → 浏览本地工程」打开，需同时读取同目录资源')
   if (data?.app !== 'ossa' || !Array.isArray(data.doc?.bones) || !Array.isArray(data.doc?.slots)) {
     throw new Error(t("不是有效的 OSSA 工程文件"))
   }
@@ -1440,10 +1508,12 @@ async function restoreProject(state, data, renderer) {
     const image = await imageFromDataUrl(im.image)
     assets.addImage(im.name, image)
   }
+  if (revision!=null && state.revision!==revision) throw new Error('工程已变化，取消载入')
   state.loadDoc(data.doc, assets, {
     name: data.name || 'project',
     hiddenSlots: data.editor?.hiddenSlots,
     skin: data.editor?.skin,
+    skinLayers: data.editor?.skinLayers,
     canvasBackground: data.view?.canvasBackground,
   })
   state.meshFlipV = !!data.view?.meshFlipV
@@ -1460,11 +1530,12 @@ async function blobToDataUrl(bytes) {
     const fr = new FileReader()
     fr.onload = () => res(fr.result)
     fr.onerror = () => reject(fr.error)
-    fr.readAsDataURL(new Blob([bytes], { type: 'image/png' }))
+    fr.readAsDataURL(bytes instanceof Blob ? bytes : new Blob([bytes], { type: 'image/png' }))
   })
 }
 
 async function imageFromDataUrl(url) {
+  if (url instanceof Blob) return imageFromBlob(url)
   if (typeof url !== 'string' || !/^data:image\/(png|jpeg|webp|gif);base64,/i.test(url)) {
     throw new Error(t("工程内嵌图片格式无效"))
   }

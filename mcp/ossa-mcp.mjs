@@ -59,8 +59,8 @@ const BUILTIN = [
   {
     name: 'ossa_project_info',
     description: '读取当前工程概要：骨骼/插槽/皮肤数量、动画列表、当前动画与时间、内容哈希。',
-    inputSchema: { type: 'object', properties: {} },
-    call: () => command('projectInfo', {}),
+    inputSchema: { type: 'object', properties: { txn: { type: 'string' } } },
+    call: ({ txn } = {}) => command('projectInfo', {}, { txn }),
   },
   {
     name: 'ossa_scene',
@@ -70,9 +70,10 @@ const BUILTIN = [
       properties: {
         depth: { type: 'number', description: '骨骼层级深度，默认 2' },
         select: { type: 'string', enum: ['all', 'bones', 'slots'] },
+        txn: { type: 'string' },
       },
     },
-    call: (a) => command('sceneQuery', { depth: a.depth == null ? 2 : a.depth, select: a.select || null }),
+    call: (a) => command('sceneQuery', { depth: a.depth == null ? 2 : a.depth, select: a.select || null }, { txn: a.txn }),
   },
   {
     name: 'ossa_render',
@@ -85,6 +86,7 @@ const BUILTIN = [
         width: { type: 'number' },
         height: { type: 'number' },
         out: { type: 'string', description: 'PNG 输出绝对路径' },
+        txn: { type: 'string' },
       },
     },
     call: async (a) => {
@@ -92,14 +94,14 @@ const BUILTIN = [
       if (a.anim) args.anim = a.anim
       if (typeof a.time === 'number') args.time = a.time
       if (a.out) args.out = a.out
-      return command('renderFrame', args)
+      return command('renderFrame', args, { txn: a.txn })
     },
   },
   {
     name: 'ossa_validate',
     description: '检查工程结构：插槽骨骼是否存在、动画轨道是否指向已删除对象等。',
-    inputSchema: { type: 'object', properties: {} },
-    call: () => command('validate', {}),
+    inputSchema: { type: 'object', properties: { txn: { type: 'string' }, version: { type: 'string' } } },
+    call: ({ txn, version } = {}) => command('validate', { version }, { txn }),
   },
   {
     name: 'ossa_exec',
@@ -175,9 +177,11 @@ async function allTools() {
   if (cachedTools) return cachedTools
   const dyn = await dynamicTools()
   // 实例还没起来时不要缓存空列表，否则之后再也拿不到 dotted 命令
-  cachedTools = [...BUILTIN, ...dyn]
-  if (!dyn.length) cachedTools = null
-  return [...BUILTIN, ...dyn]
+  const byName = new Map(BUILTIN.map(t => [t.name, t]))
+  for (const tool of dyn) if (!byName.has(tool.name)) byName.set(tool.name, tool)
+  const tools = [...byName.values()]
+  if (dyn.length) cachedTools = tools
+  return tools
 }
 
 function findTool(name) {

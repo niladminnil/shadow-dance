@@ -46,6 +46,7 @@ try {
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
 
   const list = await rpc('tools/list', {})
+  assert.equal(new Set(list.result.tools.map(t => t.name)).size, list.result.tools.length, 'MCP 工具名必须唯一')
   console.log('tools:', list.result.tools.length, list.result.tools.slice(0, 8).map((t) => t.name).join(', '))
 
   const opened = await rpc('tools/call', { name: 'ossa_open_project', arguments: { path: proj } })

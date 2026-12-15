@@ -13,6 +13,7 @@ const commandsTitle = ['命令', 'Commands', 'コマンド', 'Команды', '
 const optionsTitle = ['通用选项', 'Common options', '共通オプション', 'Общие параметры', 'Allgemeine Optionen']
 
 const commands = [
+  ['dst check <dir|file> ... [--together]', ['独立检查每个饥荒分包目录。末尾加 --together 合并检查', 'Check DST folders independently or combine inputs with --together', 'DST フォルダーを個別に検査。末尾の --together で結合', 'Проверить папки DST по отдельности или вместе с --together', 'DST-Ordner einzeln oder mit --together gemeinsam prüfen']],
   ['server start [--allow <dir>] [--allow-write <dir>] [--desktop]', ['启动实例，可指定读写工作区', 'Start an instance with optional read and write workspaces', 'インスタンスを起動し、読み取り・書き込み先を指定', 'Запустить экземпляр с указанными каталогами чтения и записи', 'Instanz starten und optional Arbeitsordner zum Lesen und Schreiben angeben']],
   ['server status | server stop', ['查看或停止实例', 'Inspect or stop the instance', 'インスタンスの状態を表示、または停止', 'Проверить или остановить экземпляр', 'Status der Instanz anzeigen oder die Instanz beenden']],
   ['health', ['查看实例健康状态', 'Check instance health', 'インスタンスの稼働状況を確認', 'Проверить состояние экземпляра', 'Prüfen, ob die Instanz betriebsbereit ist']],

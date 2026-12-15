@@ -1,5 +1,6 @@
 import { makeCommands } from '../headless/commands.js'
 import { AgentRuntime } from '../agent/runtime.js'
+import { createAssistantExecutor } from '../agent/undo-group.js'
 import { buildBrief } from '../agent/context-builder.js'
 import { OpenAICompatibleProvider } from '../agent/providers/provider.js'
 import { createTranslator, onLocaleChange } from '../i18n/index.js'
@@ -531,6 +532,7 @@ export function mountAgentPanel(state) {
     goal = cleanText(goal)
     const permission = preview ? 'readonly' : mode.value
     const cmds = makeCommands(state)
+    const executeCommand = createAssistantExecutor(state, cmds)
     const tools = Object.entries(cmds).map(([name, command]) => ({
       name, write: Boolean(command.write), schema: command.schema, desc: TOOL_NAMES[name] ? toolLabel(name) : '',
     }))
@@ -547,7 +549,7 @@ export function mountAgentPanel(state) {
       listTools: tools, permission, maxSteps: 12, translate: t,
       executeTool: async (name, args) => {
         verifyWorkspace(session)
-        const result = await cmds[name].run(args || {}, { dryRun: false })
+        const result = await executeCommand(name, args || {})
         session.doc = state.doc
         session.revision = state.revision
         return result

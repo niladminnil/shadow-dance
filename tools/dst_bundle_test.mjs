@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { readFile, writeFile, mkdtemp, mkdir, unlink, rmdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { spawnSync } from 'node:child_process'
+import { basename, join, resolve } from 'node:path'
 import { assembleDstBundle } from '../src/core/dst-bundle.js'
 import { dstHash, encodeKtex, writeAnimBin, writeBuildBin } from '../src/core/dst.js'
-import { unzip } from '../src/core/zip.js'
+import { unzip, zip } from '../src/core/zip.js'
 
 const bank = 'hound'
 const atlas = 'atlas-0.tex'
@@ -154,7 +156,44 @@ const lesser = asset('ice-path', 'hound_ice', [symbol('hound_head', [quad(2)])],
   assert.equal(plan.report.counts.missingElements, 105)
 }
 
-console.log('DST bundle synthetic tests passed')
+{
+  const dir = await mkdtemp(join(tmpdir(), 'shadow-dst-'))
+  const valid = join(dir, '完整 分包'), broken = join(dir, '缺失')
+  const anim = join(valid,'basic.zip'), skin = join(valid,'skin.dyn')
+  const corrupt = join(broken, 'damaged.zip'), alt = join(broken,'ice.zip')
+  const pack = part => zip(Object.entries(part.entries).map(([name,data]) => ({name,data})))
+  const run = (code,...args) => {
+    const exe = process.env.OSSA_CHECK_CLI
+    const cli = exe ? [] : [resolve(import.meta.dirname,'../cli/animcli.mjs')]
+    const r = spawnSync(exe || process.execPath,[...cli,'dst','check',...args], {encoding:'utf8',windowsHide:true,timeout:30000})
+    assert.equal(r.status,code,r.stderr + r.stdout.slice(0,300))
+    return JSON.parse(r.stdout)
+  }
+  try {
+    await mkdir(valid)
+    await mkdir(broken)
+    await writeFile(anim, pack(action))
+    await writeFile(skin, pack(full))
+    await writeFile(alt,pack(lesser))
+    await writeFile(corrupt,bytes)
+    const check = run(3,broken,valid)
+    assert.equal(check.total,2)
+    assert.equal(check.passed,1)
+    assert.equal(check.results[0].errors.length,1)
+    assert.deepEqual(check.results[0].report.missingFiles,['anim.bin'])
+    assert.equal(check.results[1].report.ready,true)
+    assert.equal(run(3,anim,skin).passed,0)
+    assert.equal(run(0,anim,skin,'--together').passed,1)
+    const mixed = run(3,valid,alt,'--together').results[0]
+    assert.equal(mixed.report.ready,true)
+    assert.deepEqual(mixed.incompleteBuilds,['hound_ice'])
+    assert.ok(run(3,anim,alt,'--together').results[0].report.missingReferences.some(r => r.reason==='symbol'))
+  } finally {
+    for (const file of [anim,skin,alt,corrupt]) await unlink(file).catch(()=>{})
+    for (const folder of [valid,broken,dir]) await rmdir(folder).catch(()=>{})
+  }
+}
+console.log('DST bundle and CLI checks passed (isolated folders, broken ZIP, combined packages, incomplete variants)')
 
 const realDirectory = process.argv[2]
 if (realDirectory) {

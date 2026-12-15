@@ -23,6 +23,24 @@ function run(label, cmd, args, opts = {}) {
 const node = process.execPath
 fs.mkdirSync(path.join(ROOT, '.audit'), { recursive: true })
 run('五语本地化词条和设置', node, ['tools/localization_test.mjs'])
+run('0.4.1 评估回归与对照', node, ['tools/review-041-regression.mjs'])
+run('Spine 导出字段与姿态', node, ['tools/spine-export-regression.mjs'])
+run('参数、纠形、随动、状态机与合成', node, ['tools/motion-test.mjs'])
+run('粒子、姿势库与可重复采样',node,['tools/effects-test.mjs'])
+run('大工程历史隔离与事务',node,['--expose-gc','tools/performance-history-test.mjs'])
+run('Godot 骨骼包与输入校验',node,['tools/godot-rig-test.mjs',fs.mkdtempSync(path.join(os.tmpdir(),'shadow-godot-'))])
+run('Unity 动作、网格与事件数据',node,['tools/unity-rig-test.mjs'])
+run('SDK、命令、校验与整轮撤销', node, ['tools/sdk-commands-regression.mjs'])
+run('Spriter 与 DragonBones 双向转换', node, ['tools/exchange-formats-regression.mjs'])
+run('Cubism 参数动作与表情', node, ['tools/cubism-parameters-test.mjs'])
+run('Cubism 模型资源和参数', node, ['tools/cubism-model-test.mjs'])
+run('Spine 4.3 二进制和数据交换', node, ['tools/spine43-test.mjs'])
+run('编辑器手柄、框选、批量偏移与撤销', node, ['tools/editor-workflow-regression.mjs'])
+run('Spine 旧版和紧凑图集', node, ['tools/spine-atlas-test.mjs'])
+run('Spine 3.8 二进制边界和字节序', node, ['tools/spine-legacy-test.mjs'])
+run('Spine 4.0–4.2 动画轨道二进制', node, ['tools/spine-animation-wire-test.mjs'])
+run('Spine 皮肤组合与原生工程回存', node, ['tools/spine-skin-layers-test.mjs'])
+run('Spine 单骨骼 IK', node, ['tools/spine-ik-test.mjs'])
 run('导出位置、取消和覆盖确认', node, ['tools/export_destination_test.mjs'])
 run('动画预览倍率、循环与暂停', node, ['tools/playback_test.mjs'])
 run('时间轴秒与帧的标尺换算', node, ['tools/timeline_unit_test.mjs'])
@@ -75,6 +93,17 @@ if (started.status === 0) {
   results.push({ label: '无头实例启动', ok: false })
 }
 
+if (process.env.OSSA_PLAYWRIGHT) {
+  run('目录素材回存、图集和缩略图',node,['tools/performance-browser-test.mjs'])
+  run('骨骼外观、粒子和姿势实操、烘焙与离线播放',node,['tools/effects-browser-test.mjs'])
+  run('目录增量、校验和分块恢复',node,['tools/project-load-test.mjs'])
+  run('节点、布料、画稿、音轨与遮罩',node,['tools/production-browser-test.mjs'])
+  run('Cubism 资源、参数与渲染',node,['tools/cubism-model-browser-test.mjs'])
+  run('浏览器初始姿态、自动帧与连续拖动', node, ['tools/editor-browser-test.mjs'])
+  run('浏览器 WebGL 与制作面板', node, ['tools/studio-browser-test.mjs'])
+  run('浏览器多实体、烘焙和皮肤差异', node, ['tools/exchange-browser-test.mjs'])
+  run('断网 HTML 交互播放', node, ['tools/interactive-browser-test.mjs'])
+}
 const bad = results.filter((r) => !r.ok)
 const skipped = results.filter((r) => r.skipped).length
 console.log(`\n${results.length - bad.length - skipped}/${results.length} 通过，${bad.length} 失败，${skipped} 跳过`)

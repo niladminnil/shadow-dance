@@ -14,6 +14,8 @@ import { Skeleton } from '../src/core/skeleton.js'
 import { normalizeDoc, animationDuration } from '../src/core/spine.js'
 import { Assets } from '../src/core/assets.js'
 import { regionUV } from '../src/render/renderer.js'
+import { parseColor, triangulate } from '../src/core/math.js'
+export { MotionController } from '../src/core/controller.js'
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 
@@ -49,124 +51,120 @@ export class AnimationState {
     }
   }
 
-  get duration() {
-    return this.current ? animationDuration(this.skeleton.animations[this.current.name]) : 0
-  }
+  get duration() { return this.current?.duration || 0 }
 
-  /** 立即切到某条动画；mix 为交叉淡入时长（秒） */
+  /** 立即切到某条动画，混合时长与时间单位均为秒。 */
   setAnimation(name, opts = {}) {
-    if (!this.skeleton.animations[name]) throw new Error('动画不存在: ' + name)
+    if (!Object.hasOwn(this.skeleton.animations, name)) throw new Error('动画不存在: ' + name)
+    const anim = this.skeleton.animations[name]
+    const duration = Math.max(animationDuration(anim), Number.isFinite(anim.duration) ? anim.duration : 0)
     const prev = this.current
-    if (prev) {
-      if (prev.name === name && !opts.restart) {
-        // 同名重放：重置时间，但允许改 loop
-        prev.time = 0
-        prev.loop = opts.loop !== false
-        this.mix = 1
-        this.prev = null
-        return this
-      }
-      this.emit('end', { name: prev.name, time: prev.time })
-    }
-    const mixDur = Math.max(0, opts.mix == null ? 0 : opts.mix)
-    this.current = { name, time: 0, loop: opts.loop !== false }
-    this.prev = mixDur > 0 && prev ? { name: prev.name, time: prev.time, loop: prev.loop } : null
-    this._mixDur = mixDur
+    const restart = prev?.name === name && !opts.restart
+    if (prev && !restart) this.emit('end', { name: prev.name, time: prev.time })
+    this.current = { name, time: 0, loop: opts.loop !== false, duration, started: false, complete: false }
+    this._mixDur = Number.isFinite(opts.mix) && !restart ? Math.max(0, opts.mix) : 0
+    this.prev = this._mixDur > 0 && prev ? { ...prev } : null
     this.mix = this.prev ? 0 : 1
-    this.emit('start', { name, loop: this.current.loop, mix: mixDur })
+    if (!restart) this.emit('start', { name, loop: this.current.loop, mix: this._mixDur })
     return this
   }
 
-  /** 队列：当前动画播完（或 delay 秒后）接上 */
-  addAnimation(name, delay = 0, loop = true) {
-    if (!this.skeleton.animations[name]) throw new Error('动画不存在: ' + name)
-    this.queue.push({ name, loop, delay: Math.max(0, delay) })
-    if (!this.current) this._next()
+  /** 在上一条动画的一轮结束后，停留 delay 秒再进入下一条。 */
+  addAnimation(name, delay = 0, loop = true, mix = this._mixDur) {
+    if (!Object.hasOwn(this.skeleton.animations, name)) throw new Error('动画不存在: ' + name)
+    if (!Number.isFinite(delay)) throw new RangeError('delay 必须为有限数值')
+    this.queue.push({ name, loop, mix, delay: Math.max(0, delay) })
+    if (!this.current && !this.queue[0].delay) this._next()
     return this
   }
 
-  clearQueue() { this.queue.length = 0; this._wait = null; return this }
+  clearQueue() { this.queue.length = 0; return this }
 
   _next() {
     const q = this.queue.shift()
-    if (!q) { this.current = null; return false }
-    this.setAnimation(q.name, { loop: q.loop, mix: this._mixDur })
-    return true
+    this.setAnimation(q.name, { loop: q.loop, mix: q.mix, restart: true })
   }
 
-  /** 推进时间并采样姿态；dt 单位秒。返回本次触发的事件列表 */
+  _advanceMix(dt) {
+    if (!this.prev) return
+    const p = this.prev
+    p.time = p.loop && p.duration > 0 && !p.complete ? (p.time + dt) % p.duration : Math.min(p.time + dt, p.duration)
+    this.mix = clamp(this.mix + dt / this._mixDur, 0, 1)
+    if (this.mix >= 1 - 1e-12) {
+      this.mix = 1
+      this.prev = null
+      this.emit('mixComplete', { name: this.current.name })
+    }
+  }
+
+  /** 消耗跨循环、停留和队列的完整时间。每段仅触发 (from,to]，新一轮单独触发零时事件。 */
   update(dt) {
-    const step = dt * this.timeScale
+    let left = dt * this.timeScale
+    if (!Number.isFinite(left)) throw new RangeError('时间步长必须为有限数值')
     const fired = []
-    if (!this.current) {
-      // 队列里的 delay：等够时间再切
-      if (this.queue.length) {
+    const eps = 1e-10
+    if (left > 0) while (true) {
+      const cur = this.current
+      if (!cur || cur.complete) {
         const q = this.queue[0]
-        if (!this._wait || this._wait.name !== q.name) this._wait = { name: q.name, left: q.delay || 0 }
-        this._wait.left -= step
-        if (this._wait.left > 1e-9) { this._applyLayers(null); return fired }
-        this._wait = null
+        if (!q) { this._advanceMix(left); break }
+        const wait = Math.min(q.delay, left)
+        this._advanceMix(wait)
+        q.delay -= wait
+        left -= wait
+        if (q.delay > eps) break
         this._next()
-      } else {
-        this._applyLayers(null)
-        return fired
+        continue
       }
+      if (!cur.started) {
+        cur.started = true
+        this._collectEvents(cur, -Infinity, 0, fired)
+        if (cur !== this.current) continue
+      }
+      if (left <= 0 && cur.duration > 0) break
+      const from = cur.time
+      const step = Math.min(left, cur.duration - from)
+      cur.time = from + step
+      left = Math.max(0, left - step)
+      if (cur.duration - cur.time <= eps) cur.time = cur.duration
+      this._advanceMix(step)
+      this._collectEvents(cur, from, cur.time, fired)
+      if (cur !== this.current) continue
+      if (cur.time < cur.duration) break
+      cur.complete = !cur.loop || cur.duration === 0 || this.queue.length > 0
+      this.emit('complete', { name: cur.name })
+      if (cur !== this.current) continue
+      if (this.queue.length) cur.complete = true
+      if (!cur.complete) { cur.time = 0; cur.started = false }
     }
     const cur = this.current
-    const t0 = cur.time
-    cur.time += step
-    // 淡出中的上一条也要继续走时间，否则会僵在切换瞬间的姿态
-    if (this.prev) {
-      this.prev.time += step
-      const pd = animationDuration(this.skeleton.animations[this.prev.name])
-      if (pd > 0 && this.prev.loop) this.prev.time = ((this.prev.time % pd) + pd) % pd
+    if (!cur) {
+      this._lastLayers = null
+      this.skeleton.resetPose()
+    } else {
+      const layers = [{ name: cur.name, time: cur.time, alpha: this.mix }]
+      // The skeleton already interpolates each new layer over the last pose.
+      if (this.prev) layers.unshift({ name: this.prev.name, time: this.prev.time, alpha: 1 })
+      this._lastLayers = layers
+      this.skeleton.applyAnimationLayers(layers)
     }
-    const dur = animationDuration(this.skeleton.animations[cur.name])
-    if (dur > 0 && cur.loop) {
-      while (cur.time >= dur) {
-        cur.time -= dur
-        this._collectEvents(cur, 0, dur, fired)
-      }
-      this._collectEvents(cur, t0 >= dur ? 0 : t0, Math.min(dur, t0 + step), fired)
-    } else if (dur > 0) {
-      this._collectEvents(cur, t0, Math.min(dur, cur.time), fired)
-      if (cur.time >= dur) {
-        cur.time = dur
-        this.emit('complete', { name: cur.name })
-        if (this.queue.length) this._next()
-      }
-    }
-    // 混合进度
-    if (this.mix < 1 && this._mixDur > 0) {
-      this.mix = clamp(this.mix + step / this._mixDur, 0, 1)
-      if (this.mix >= 1) {
-        this.prev = null
-        this.emit('mixComplete', { name: cur.name })
-      }
-    }
-    const layers = this.prev
-      ? [{ name: this.prev.name, time: this.prev.time, alpha: 1 - this.mix }, { name: cur.name, time: cur.time, alpha: this.mix }]
-      : [{ name: cur.name, time: cur.time, alpha: 1 }]
-    this._applyLayers(layers)
     return fired
   }
 
-  _applyLayers(layers) {
-    this._lastLayers = layers
-    if (!layers) { this.skeleton.resetPose(); return }
-    this.skeleton.applyAnimationLayers(layers)
-  }
-
   _collectEvents(track, from, to, out) {
-    const anim = this.skeleton.animations[track.name]
-    const keys = (anim && anim.events) || []
-    for (const k of keys) {
+    for (const k of this.skeleton.animations[track.name].events || []) {
       const t = k.time || 0
-      if (t > from - 1e-9 && t <= to + 1e-9) {
-        const payload = { name: k.name, time: t, animation: track.name, intValue: k.intValue, floatValue: k.floatValue, stringValue: k.stringValue }
-        out.push(payload)
-        this.emit('event', payload)
+      const reached = time => time > 0 ? t <= time + 1e-10 : t <= time
+      if (reached(from) || !reached(to)) continue
+      const def = this.skeleton.doc.events?.[k.name] || {}
+      const payload = {
+        name: k.name, time: t, animation: track.name,
+        intValue: k.intValue ?? k.int ?? def.int,
+        floatValue: k.floatValue ?? k.float ?? def.float,
+        stringValue: k.stringValue ?? k.string ?? def.string,
       }
+      out.push(payload)
+      this.emit('event', payload)
     }
   }
 }
@@ -175,15 +173,18 @@ export class AnimationState {
  * images: { 'page.png': ImageBitmap|HTMLImageElement|{image,width,height} }
  */export function createRuntime(doc, atlasText = null, images = {}, opts = {}) {
   const assets = new Assets()
-  if (atlasText) {
-    const map = {}
-    for (const [name, im] of Object.entries(images || {})) {
-      map[name] = typeof im === 'object' && 'image' in im ? im : { image: im, width: im.width || im.naturalWidth, height: im.height || im.naturalHeight }
-    }
-    assets.addAtlas(atlasText, map)
+  const map = {}
+  for (const [name, im] of Object.entries(images || {})) {
+    if (!im) continue
+    map[name] = typeof im === 'object' && 'image' in im ? im : { image: im, width: im.width || im.naturalWidth, height: im.height || im.naturalHeight }
   }
-  const skeleton = new Skeleton(normalizeDoc(doc))
-  skeleton.meshFlipV = opts.meshFlipV === true
+  if (atlasText) assets.addAtlas(atlasText, map)
+  for (const [name, image] of Object.entries(map)) if (!assets.pages.has(name)) assets.addImage(name, image)
+  const project = doc.app === 'ossa' ? doc : null
+  const skeleton = new Skeleton(normalizeDoc(project?.doc ?? doc))
+  const layers = opts.skinLayers ?? project?.editor?.skinLayers
+  if (layers) skeleton.setSkinLayers(layers)
+  skeleton.meshFlipV = opts.meshFlipV ?? project?.view?.meshFlipV ?? false
   const state = new AnimationState(skeleton)
   return { skeleton, state, assets, doc: skeleton.doc }
 }
@@ -191,65 +192,117 @@ export class AnimationState {
 /**
  * 生成「绘制列表」：每个可见插槽一份世界顶点 + UV + 三角形索引，引擎可直接塞进自己的 batch。
  * 坐标系与项目一致（y 向上）；纹理坐标已按图集区域换算好。
- * 说明：裁剪附件（clipping）只影响 WebGL 预览，运行时绘制列表不包含裁剪掩膜，需要引擎侧自行处理。
+ * 默认在 CPU 裁剪，并在交点插值 UV。opts.clip=false 可关闭。
  */
 export function buildDrawList(skeleton, assets, opts = {}) {
-  const out = []
-  const meshFlipV = opts.meshFlipV === true
-  for (const slot of skeleton.slots) {
-    const att = skeleton.currentAttachment(slot)
-    if (!att) continue
-    if (att.type === 'clipping' || att.type === 'boundingbox' || att.type === 'path' || att.type === 'point') continue
-    const color = slot.color || { r: 1, g: 1, b: 1, a: 1 }
-    if (color.a <= 0.0001) continue
-    const entry = assets && assets.resolve ? assets.resolve(att.path || att.name) : null
-    const region = entry && entry.kind === 'region' ? entry.region : null
-    const page = region && assets ? assets.pages.get(region.page) : null
-    const imgRec = !region && entry && entry.kind === 'image' && assets ? assets.images.get(entry.name) : null
-    const texName = region ? region.page : imgRec ? imgRec.name : null
-    const deform = slot.deform && slot.deform.attName === slot.attachmentName ? slot.deform.data : null
-    if (!att.type || att.type === 'region') {
-      const verts = skeleton.computeWorldVertices(slot, att, null)
-      if (!verts) continue
-      const uvs = new Float32Array(8)
-      const CORNERS = [[0, 1], [0, 0], [1, 0], [1, 1]]
-      for (let i = 0; i < 4; i++) {
-        let u = CORNERS[i][0], v = CORNERS[i][1]
-        if (region && page) {
-          const uv = regionUV(region, page.width, page.height, CORNERS[i][0], CORNERS[i][1])
-          u = uv[0]; v = uv[1]
-        }
-        uvs[i * 2] = u
-        uvs[i * 2 + 1] = v
+  const out = [], masks = []
+  for (const index of skeleton.drawOrder) {
+    const slot = skeleton.slots[index]
+    const att = opts.hidden?.has(slot.name) ? null : skeleton.currentAttachment(slot)
+    const deform = slot.deform?.attName === slot.attachmentName ? slot.deform?.data : null
+    if (att?.type === 'clipping' && opts.clip !== false) {
+      const vertices = skeleton.computeMeshVertices(slot, att, deform)
+      if (vertices) masks.push({ vertices, triangles: triangulate(Array.from(vertices)), end: att.end, inverse: !!att.inverse })
+    } else if (att && (!att.type || ['region', 'mesh', 'linkedmesh'].includes(att.type))) {
+      const draw = makeDraw(skeleton, assets, slot, att, deform, opts.meshFlipV ?? skeleton.meshFlipV)
+      if (draw && draw.color.a > 0.0001) {
+        for (const mask of masks) clipTriangles(draw, mask)
+        if (draw.triangles.length) out.push(draw)
       }
-      out.push({
-        slot: slot.data.name, attachment: slot.attachmentName, texture: texName,
-        kind: 'region', vertices: verts, uvs,
-        triangles: new Uint32Array([0, 1, 2, 2, 3, 0]),
-        color: { ...color }, dark: slot.dark ? { ...slot.dark } : null, blend: slot.blend || 'normal',
-      })
-      continue
     }
-    if (att.type === 'mesh' || att.type === 'linkedmesh') {
-      const verts = skeleton.computeMeshVertices(slot, att, deform)
-      if (!verts || !att.triangles) continue
-      const src = att.uvs || []
-      const uvs = new Float32Array(src.length)
-      for (let i = 0; i + 1 < src.length; i += 2) {
-        let u = src[i], v = src[i + 1]
-        if (region && page) {
-          const uv = regionUV(region, page.width, page.height, u, v)
-          u = uv[0]; v = meshFlipV ? 1 - uv[1] : uv[1]
-        } else if (meshFlipV) v = 1 - v
-        uvs[i] = u
-        uvs[i + 1] = v
-      }
-      out.push({
-        slot: slot.data.name, attachment: slot.attachmentName, texture: texName,
-        kind: 'mesh', vertices: verts, uvs, triangles: new Uint32Array(att.triangles),
-        color: { ...color }, dark: slot.dark ? { ...slot.dark } : null, blend: slot.blend || 'normal',
-      })
-    }
+    for(let i=masks.length-1;i>=0;i--) if(masks[i].end===slot.name) masks.splice(i,1)
   }
   return out
+}
+
+function makeDraw(skeleton, assets, slot, att, deform, meshFlipV) {
+  const color = { ...slot.color }
+  if (att.color) {
+    const tint = parseColor(att.color)
+    for (const channel of ['r', 'g', 'b', 'a']) color[channel] *= tint[channel]
+  }
+  const entry = assets?.resolve?.(att.path || att.__name || slot.attachmentName)
+  const region = entry?.kind === 'region' ? entry.region : null
+  const page = region && assets.pages.get(region.page)
+  const mesh = att.type === 'mesh' || att.type === 'linkedmesh'
+  const src = skeleton.computeWorldVertices(slot, att, deform)
+  if (!src || (mesh && !att.triangles)) return null
+  const vertices = new Float32Array(src)
+  const uvs = new Float32Array(mesh ? att.uvs : [0, 1, 0, 0, 1, 0, 1, 1])
+  for (let i = 0; i < uvs.length; i += 2) {
+    let u = uvs[i], v = uvs[i + 1]
+    if (region && page) {
+      if (!mesh && region.originalWidth > 0 && region.originalHeight > 0) {
+        u = (region.offsetX + u * region.width) / region.originalWidth
+        v = (region.originalHeight - region.offsetY - region.height + v * region.height) / region.originalHeight
+        vertices[i] = src[2] + (src[4] - src[2]) * u + (src[0] - src[2]) * v
+        vertices[i + 1] = src[3] + (src[5] - src[3]) * u + (src[1] - src[3]) * v
+      }
+      const uv = regionUV(region, page.width, page.height, u, v)
+      u = uv[0]; v = uv[1]
+    }
+    uvs[i] = u
+    uvs[i + 1] = mesh && meshFlipV ? 1 - v : v
+  }
+  return {
+    slot: slot.name, attachment: slot.attachmentName, texture: region?.page ?? entry?.name ?? null,
+    kind: mesh ? 'mesh' : 'region', vertices, uvs, triangles: new Uint32Array(mesh ? att.triangles : [0, 1, 2, 2, 3, 0]),
+    color, dark: slot.dark ? { ...slot.dark } : null, blend: slot.blend || 'normal', pma: !!page?.pma,
+  }
+}
+
+// Intersect with each triangle of the concave mask using Sutherland–Hodgman.
+function clipTriangles(draw, mask) {
+  const vertices = [], uvs = [], triangles = []
+  const point = (shape, i) => {
+    const p = shape.triangles[i] * 2
+    return [shape.vertices[p], shape.vertices[p + 1], shape.uvs?.[p], shape.uvs?.[p + 1]]
+  }
+  const cross = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+  const planes=[]
+  for (let m = 0; m < mask.triangles.length; m += 3) {
+    const tri=[0,1,2].map(i=>point(mask,m+i))
+    const sign=Math.sign(cross(...tri))
+    if(sign) planes.push({tri,sign})
+  }
+  for (let d=0;d<draw.triangles.length;d+=3) {
+    const source=[0,1,2].map(i=>point(draw,d+i))
+    let pieces=mask.inverse?[source]:[]
+    for(const {tri,sign} of planes) {
+      const kept=[]
+      for(let poly of mask.inverse?pieces:[source]) {
+        // Each outside fragment is final for this triangle, then the next
+        // triangle is subtracted from the retained fragments.
+        for(let e=0;e<3 && poly.length;e++) {
+          const dist=p=>sign*cross(tri[e],tri[(e+1)%3],p)
+          const inside=[],outside=[]
+          let a=poly.at(-1),da=dist(a)
+          for(const b of poly) {
+            const db=dist(b)
+            if(da*db<0) {
+              const cut=a.map((v,i)=>v+(b[i]-v)*da/(da-db))
+              inside.push(cut)
+              outside.push(cut)
+            }
+            if(db>=0) inside.push(b)
+            if(db<=0) outside.push(b)
+            a=b;da=db
+          }
+          if(mask.inverse && outside.length>=3) kept.push(outside)
+          poly=inside
+        }
+        if(!mask.inverse && poly.length>=3) kept.push(poly)
+      }
+      if(mask.inverse) pieces=kept
+      else for(const part of kept) pieces.push(part)
+    }
+    for(const poly of pieces) {
+      const base=vertices.length/2
+      for(const [x,y,u,v] of poly){vertices.push(x,y);uvs.push(u,v)}
+      for(let i=2;i<poly.length;i++) if(Math.abs(cross(poly[0],poly[i-1],poly[i]))>1e-10) triangles.push(base,base+i-1,base+i)
+    }
+  }
+  draw.vertices = new Float32Array(vertices)
+  draw.uvs = new Float32Array(uvs)
+  draw.triangles = new Uint32Array(triangles)
 }

@@ -12,20 +12,33 @@ import {
   localList, localWrite, loadLocalBundle, loadDstBundle, importImagesAsProject, markProjectSaved,
 } from './editor/io.js'
 import { exportScml } from './core/scml.js'
-import { createEmptyDoc, docStats } from './core/spine.js'
+import { createEmptyDoc, docStats, spineExportReport } from './core/spine.js'
+import { createStudio } from './ui/studio.js'
+import { studioMessages } from './i18n/studio.js'
 import { Assets } from './core/assets.js'
+import { recommendSkinLayers } from './core/appearance.js'
 import { desktopPreferences } from './ui/desktop-preferences.js'
+import { installBoneDisplay } from './ui/bone-display.js'
 import { createDstImportController } from './ui/dst-import.js'
+import { showSkinCompose } from './ui/skin-compose.js'
 import { createExportDestination } from './ui/export-destination.js'
 import { sniffBytes, isImageName } from './core/sniff.js'
 import { createTranslator, formatDecimal, formatShortcut, languages, locale, onLocaleChange, selectLocale, translateStatic } from './i18n/index.js'
 import { workspaceMessages } from './i18n/workspace.js'
+import { skinComposeMessages } from './i18n/skin-compose.js'
+import { canvasWorkflowMessages } from './i18n/canvas-workflow.js'
+import { timelineWorkflowMessages } from './i18n/timeline-workflow.js'
 import { localizeFormat, localizedFormatError } from './i18n/formats.js'
 
-const t = createTranslator(workspaceMessages)
+const t = createTranslator({ ...workspaceMessages, ...canvasWorkflowMessages, ...timelineWorkflowMessages, ...skinComposeMessages, ...studioMessages })
 translateStatic(document, t)
+const appVersion = '0.7.0'
+document.querySelector('.brand-ver').textContent = 'v' + appVersion
 
 const templates = [
+  { url: 'samples/paper-robot/paper-robot.json?studio=3', title: '星火信使 · 粒子与拖尾' },
+  { url: 'samples/paper-robot/paper-robot.json?studio=1', title: '纸盒信使 · 互动与镜头' },
+  { url: 'samples/paper-robot/paper-robot.json?studio=2', title: '夜班信使 · 布料与混音' },
   { url: 'samples/paper-robot/paper-robot.json', title: '纸盒信使' },
   { url: 'samples/tide-lantern/tide-lantern.json', title: '潮汐灯笼' },
 ]
@@ -41,6 +54,7 @@ state.renderer = renderer
 const viewport = new Viewport(state, glCanvas, overlay)
 viewport.setRenderer(renderer)
 const timeline = new Timeline(state, $('tlcanvas'), { onMenu: (items, x, y) => showMenu(items, x, y) })
+timeline.bindKeyframeNavigation($('btn-prev-key'), $('btn-next-key'), $('tl-key-navigation-label'))
 const timelineUnitControl = $('timeline-unit')
 const timelineScrubber = $('timeline-scrubber')
 const TIMELINE_UNIT_KEY = 'yingwu.timeline.unit'
@@ -136,12 +150,12 @@ const app = {
     }
   },
   importSpine: async () => {
-    const files = await pickFiles({ accept: '.json,.atlas,.png,.jpg,.jpeg,.webp,application/json' })
+    const files = await pickFiles({ accept: '.json,.skel,.bytes,.atlas,.txt,.png,.jpg,.jpeg,.webp,.gif,application/json' })
     if (!files.length) return
     await importProjectFiles(files.map((file) => ({ name: file.name, file })))
   },
   importAny: async () => {
-    const files = await pickFiles({ accept: '.ossa,.json,.skel,.atlas,.scml,.svg,.fla,.zip,.dyn,.bin,.tex,.psd,.ai,.cdr,.pdf,.swf,.png,.jpg,.jpeg,.webp,.gif' })
+    const files = await pickFiles({ accept: '.ossa,.json,.skel,.bytes,.atlas,.txt,.scml,.svg,.fla,.zip,.dyn,.bin,.tex,.psd,.ai,.cdr,.pdf,.swf,.png,.jpg,.jpeg,.webp,.gif' })
     if (!files.length) return
     await importProjectFiles(files.map((file) => ({ name: file.name, file })))
   },
@@ -180,11 +194,17 @@ const app = {
       const saved = await saveProject(state, { download: false })
       return { blob: new Blob([saved.text], { type: 'application/json' }), savedRevision: saved.revision }
     }),
-  exportSpine: (version) => exportFolder('Spine 导出失败：',
-    `${state.projectName || 'skeleton'}-spine${version.startsWith('3.8') ? '38' : '42'}.zip`, async () => {
-      state.emit('toast', { text: t('正在准备导出文件…') })
-      return (await exportSpine(state, version, { download: false })).files
-    }),
+  exportSpine: async (version) => {
+    const revision=state.revision
+    const report=spineExportReport(state.doc,version)
+    if (!report.lossless && !await studio.confirmReport('Spine '+version,report)) return
+    return exportFolder('Spine 导出失败：',
+      `${state.projectName || 'skeleton'}-spine${version.split('.').slice(0,2).join('')}.zip`, async () => {
+        if (state.revision!==revision) throw new Error(t('选择保存位置时切换了工程，请重新导出。'))
+        state.emit('toast', { text: t('正在准备导出文件…') })
+        return (await exportSpine(state, version, { download: false })).files
+      })
+  },
   exportDst: () => exportFile('饥荒动画导出失败：', (state.projectName || 'anim') + '.zip',
     'application/zip', '.zip', async (name) => {
       state.emit('toast', { text: t('正在导出饥荒动画 zip…') })
@@ -192,6 +212,7 @@ const app = {
       return { blob: new Blob([result.data], { type: 'application/zip' }) }
     }),
   exportScml: () => exportScmlPack(false),
+  exportScmlVariants: () => exportScmlPack(false,true),
   exportScmlBaked: () => exportScmlPack(true),
   exportFrames: () => {
     const name = animationExportName(`-${Math.max(1, Math.min(120, state.fps()))}fps.zip`)
@@ -244,8 +265,8 @@ const app = {
   },
   loadSample: async (url) => {
     if (!canReplaceProject()) return false
+    const loading = toast(t('正在载入示例…'))
     try {
-      state.emit('toast', { text: t('正在载入示例…') })
       await loadFromUrl(state, url, renderer)
       afterImport()
       pushRecent({ kind: 'sample', url, name: state.projectName })
@@ -254,11 +275,13 @@ const app = {
       console.error(e)
       state.emit('toast', { text: t('示例载入失败：') + localizedFormatError(e), type: 'err' })
       return false
+    } finally {
+      loading.remove()
     }
   },
   help: () => showHelp(),
   about: () => showAbout(),
-  browseLocal: () => openLocalBrowser(),
+  browseLocal: (path) => openLocalBrowser(path),
   saveLocal: () => openSaveLocal(),
   pathAudit: () => showPathAudit(),
   editSlice: (regionName = null) => {
@@ -279,6 +302,9 @@ const app = {
 }
 
 const panels = new Panels(state, app)
+const studio = createStudio({state, viewport, timeline, renderer, panels, modal, t, app,
+  afterImport, canReplaceProject, exportFile, exportFolder, escapeHtml})
+$('btn-skin-compose').addEventListener('click', () => showSkinCompose({ state, modal, recommendSkinLayers }))
 const sliceEditor = new SliceEditor({
   state, renderer,
   onApply: (session) => state.applySliceSession(session),
@@ -303,16 +329,37 @@ const dstImport = createDstImportController({
 dstResume.onclick = dstImport.open
 
 // ---------------------------------------------------------------- 布局与循环
+let fittedCamera = null
+
+function fitCanvas() {
+  const width = viewport.viewW, height = viewport.viewH
+  if (!width || !height) return
+  state.fitView(width, height)
+  fittedCamera = { ...state.cam, width, height, assets: state.assets }
+}
+
 function fit() {
   viewport._resize()
   timeline.resize()
-  state.fitView(viewport.viewW, viewport.viewH)
+  fitCanvas()
+}
+
+function refitCanvas() {
+  if (!fittedCamera || fittedCamera.assets !== state.assets) return
+  const { x, y, zoom, width, height } = fittedCamera
+  if (state.cam.x !== x || state.cam.y !== y || state.cam.zoom !== zoom) {
+    fittedCamera = null
+    return
+  }
+  if (width !== viewport.viewW || height !== viewport.viewH) fitCanvas()
 }
 
 function afterImport({ keepCamera = false } = {}) {
+  setCleanPreview(false)
   panels.renderAll()
   updateAnimSelect()
   updateTitle()
+  fittedCamera = null
   if (!keepCamera) fit()
   timeline.draw()
 }
@@ -328,6 +375,7 @@ async function importProjectFiles(files, opts = {}) {
     let keepCamera = false
     const changedProject = await importFiles(state, files, renderer, {
       ...opts,
+      chooseEntity: studio.chooseEntity,
       onDstBundle: (groups) => dstImport.add(groups),
       beforeImport: () => !files.some((file) => isProjectName(file.name)) || canReplaceProject(),
       onNative: () => { keepCamera = true },
@@ -342,7 +390,7 @@ async function importProjectFiles(files, opts = {}) {
 }
 
 function isProjectName(name) {
-  return /\.(json|ossa|scml|svg|fla|psd|zip|dyn|ai|cdr|pdf|swf|skel|atlas|tex)$/i.test(name) ||
+  return /\.(json|ossa|scml|svg|fla|psd|zip|dyn|ai|cdr|pdf|swf|skel(?:\.bytes)?|atlas(?:\.txt)?|tex)$/i.test(name) ||
     /(?:^|[\\/])(?:anim|build)\.bin$/i.test(name)
 }
 
@@ -356,11 +404,24 @@ window.addEventListener('beforeunload', (e) => {
 if (window.chrome?.webview) window.__ossaHasUnsavedChanges = hasUnsavedChanges
 
 let last = performance.now()
+let nextRefresh=0,viewChanged=true,overlayChanged=false
+for(const event of ['doc','pose','assets','keys','sel','skin','tool']){
+  state.on(event,()=>{viewChanged=true})
+}
+window.addEventListener('mousemove',()=>{overlayChanged=true})
+window.addEventListener('mouseup',()=>{viewChanged=true})
 function loop(now) {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
-  state.advancePlayback(dt)
-  viewport.draw()
+  const previous=state.time
+  // setTime already draws the playback frame. A stationary cursor should not
+  // compete with offscreen PNG encoders for a WebGL draw on every refresh.
+  if (state.advancePlayback(dt)) studio.audioStep(previous,dt*state.playbackRate)
+  else if(viewChanged || viewport.drag || now>=nextRefresh){
+    viewport.draw()
+    nextRefresh=now+500
+  }else if(overlayChanged && !state.view.cleanPreview)viewport.drawOverlay()
+  viewChanged=overlayChanged=false
   requestAnimationFrame(loop)
 }
 
@@ -400,6 +461,7 @@ function updateTimelineInfo() {
 function setTimelineUnit(unit) {
   timeline.unit = unit === 'frames' ? 'frames' : 'time'
   timelineUnitControl.value = timeline.unit
+  timeline.updateKeyframeNavigation()
   updateTimeReadout()
   updateTimelineInfo()
   timeline.draw()
@@ -424,13 +486,14 @@ function updatePlayButton() {
 function updateAnimSelect() {
   const sel = $('anim-select')
   const names = Object.keys(state.doc.animations || {})
-  sel.innerHTML = names.map((n) => `<option value="${escapeAttr(n)}" ${n === state.animName ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('') || `<option value="">${escapeHtml(t("（无动画）"))}</option>`
+  sel.replaceChildren(new Option(t('初始姿态'), ''), ...names.map(n=>new Option(n,n)))
+  sel.value=state.animName || ''
   updateTimelineInfo()
 }
 
 function updateTitle() {
   const st = docStats(state.doc)
-  document.title = t("{arg1}{arg2} — 影舞 v0.3（{bones} 骨 / {slots} 槽 / {animations} 动画）", { arg1: state.projectName || t('未命名'), arg2: state.dirty ? ' •' : '', bones: st.bones, slots: st.slots, animations: st.animations })
+  document.title = t("{arg1}{arg2} — 影舞 v{version}（{bones} 骨 / {slots} 槽 / {animations} 动画）", { arg1: state.projectName || t('未命名'), arg2: state.dirty ? ' •' : '', version: appVersion, bones: st.bones, slots: st.slots, animations: st.animations })
   $('status-left').textContent = t("{arg1} · {bones} 骨骼 · {slots} 插槽 · {animations} 动画{arg5}", { arg1: state.projectName || t('未命名'), bones: st.bones, slots: st.slots, animations: st.animations, arg5: state.dirty ? t(' · 未保存') : '' })
   $('status-right').textContent = t("缩放 {arg1}% · {length} 区域 / {arg3} 图片", { arg1: Math.round(state.cam.zoom * 100), length: state.assets.regionList.length, arg3: state.assets.imageList.length })
   $('zoom-val').textContent = Math.round(state.cam.zoom * 100) + '%'
@@ -445,9 +508,11 @@ const MENUS = {
       { label: t('导入文件…'), action: () => app.importAny() },
       { label: dstImport.menuLabel(), action: dstImport.open },
       { label: t('保存工程（.ossa.json）'), shortcut: 'Ctrl+S', action: () => app.saveProject() },
+      { label: t('自动保存与恢复…'), action: studio.recovery.open },
       { sep: true },
       { label: t('浏览本地工程…（直接读磁盘）'), action: () => app.browseLocal() },
       { label: t('保存工程到本地磁盘…'), action: () => app.saveLocal() },
+      { label: t('增量保存到工程目录…'), shortcut: 'Ctrl+Alt+S', action: () => studio.directory() },
       { sep: true },
       ...templates.map(({ url, title }) => ({ label: t('载入模板：{name}', { name: t(title) }), action: () => app.loadSample(url) })),
     ]
@@ -477,22 +542,29 @@ const MENUS = {
   ],
   view: () => [
     { label: t('适配视图'), shortcut: 'F', action: fit },
+    { label: t('定位选中'), shortcut: 'Shift+F', disabled: !hasFrameSelection(), action: focusSelection },
+    { label: (state.view.cleanPreview ? '✓ ' : '　') + t('纯净预览'), shortcut: 'V', action: toggleCleanPreview },
     { label: t('100% 缩放'), action: () => { state.cam.zoom = 1; state.emit('cam') } },
     { label: t('画布背景…'), action: showCanvasBackground },
+    { label: t('骨骼外观')+'…', action: ()=>$('bone-display').click() },
     { sep: true },
-    { label: (state.view.boneMode === 'all' ? '✓ ' : '　') + t('骨骼显示：全部'), action: () => { state.view.boneMode = 'all'; syncViewButtons() } },
-    { label: (state.view.boneMode === 'sel' ? '✓ ' : '　') + t('骨骼显示：仅选中链'), action: () => { state.view.boneMode = 'sel'; syncViewButtons() } },
-    { label: (state.view.boneMode === 'none' ? '✓ ' : '　') + t('骨骼显示：隐藏'), action: () => { state.view.boneMode = 'none'; syncViewButtons() } },
-    { label: (state.view.showMesh ? '✓ ' : '　') + t('显示网格'), action: () => { state.view.showMesh = !state.view.showMesh; syncViewButtons() } },
-    { label: (state.view.showImages ? '✓ ' : '　') + t('显示图片'), action: () => { state.view.showImages = !state.view.showImages; syncViewButtons() } },
-    { label: (state.view.showGrid ? '✓ ' : '　') + t('显示网格线'), action: () => { state.view.showGrid = !state.view.showGrid; syncViewButtons() } },
+    { label: (state.view.boneMode === 'all' ? '✓ ' : '　') + t('骨骼显示：全部'), action: () => setCanvasOption('boneMode', 'all') },
+    { label: (state.view.boneMode === 'sel' ? '✓ ' : '　') + t('骨骼显示：仅选中链'), action: () => setCanvasOption('boneMode', 'sel') },
+    { label: (state.view.boneMode === 'none' ? '✓ ' : '　') + t('骨骼显示：隐藏'), action: () => setCanvasOption('boneMode', 'none') },
+    { label: (state.view.showMesh ? '✓ ' : '　') + t('显示网格'), action: () => setCanvasOption('showMesh', !state.view.showMesh) },
+    { label: (state.view.showImages ? '✓ ' : '　') + t('显示图片'), action: () => setCanvasOption('showImages', !state.view.showImages) },
+    { label: (state.view.showGrid ? '✓ ' : '　') + t('显示网格线'), action: () => setCanvasOption('showGrid', !state.view.showGrid) },
     { sep: true },
     { label: (state.meshFlipV ? '✓ ' : '　') + t('网格 UV 上下镜像（兼容部分第三方导出）'), action: () => { state.meshFlipV = !state.meshFlipV } },
   ],
   import: () => [
+    { label: 'Cubism · motion3.json / exp3.json', action: async () => {
+      const files=await pickFiles({accept:'.json',multiple:false})
+      if (files.length) await importProjectFiles(files.map(file=>({name:file.name,file})))
+    } },
     { label: dstImport.menuLabel(), action: dstImport.open },
     { label: t('文件夹（Spine / SCML / 图片）…'), action: () => app.importFolder() },
-    { label: t('Spine 工程（json + atlas + 图片）…'), action: () => app.importSpine() },
+    { label: t('Spine 工程（JSON / SKEL、图集和贴图）…'), action: () => app.importSpine() },
     { label: t('PSD 分层工程…'), action: () => app.importAny() },
     { label: t('任意文件（SCML / SVG / FLA / PSD / AI / CDR / PDF / SWF / 图片）…'), action: () => app.importAny() },
     { label: t('SVG 按群组拆分（CorelDRAW 导出的 SVG）…'), action: () => app.importSvgGroups() },
@@ -503,8 +575,11 @@ const MENUS = {
   export: () => [
     { label: t('Spine 3.8 JSON + atlas（文件夹）'), action: () => app.exportSpine('3.8.75') },
     { label: t('Spine 4.2 JSON + atlas（文件夹）'), action: () => app.exportSpine('4.2.0') },
+    { label: 'Spine 4.3 JSON + atlas', action: () => app.exportSpine('4.3.0') },
+    ...studio.exports(),
     { sep: true },
     { label: t('Spriter SCML（.scml + 图片）'), action: () => app.exportScml() },
+    { label: 'Spriter SCML · 多实体换装', action: () => app.exportScmlVariants(), disabled:state.doc.skins.length<2 },
     { label: t('Spriter SCML（网格烘焙成精灵）'), action: () => app.exportScmlBaked() },
     { sep: true },
     { label: t('饥荒：联机版动画包（zip：anim.bin/build.bin/atlas.tex，可命名）'), action: () => app.exportDst() },
@@ -527,6 +602,7 @@ const MENUS = {
     { sep: true },
     { label: t('混合预览（多动画叠加）…'), action: () => toggleMix() },
   ],
+  studio: studio.menu,
   help: () => [
     { label: t('快捷键与操作…'), action: () => showHelp() },
     { label: t('格式兼容性说明…'), action: () => showCompat() },
@@ -661,7 +737,7 @@ function syncToolButtons() {
     setPressed(button, button.dataset.tool === state.tool, 'active')
   }
   const bb = document.getElementById('brush-bar')
-  if (bb) bb.style.display = state.tool === 'paint' ? 'flex' : 'none'
+  if (bb) bb.style.display = state.tool === 'paint' && !state.view.cleanPreview ? 'flex' : 'none'
 }
 
 $('brush-size').oninput = (e) => { state.brush.size = +e.target.value; $('brush-size-val').textContent = e.target.value }
@@ -672,23 +748,73 @@ $('brush-open-slice').onclick = () => app.editSlice()
 function syncViewButtons() {
   const mode = state.view.boneMode || 'all'
   const bb = $('btn-show-bones')
-  bb.textContent = mode === 'all' ? t('骨骼') : mode === 'sel' ? t('仅选') : t('隐藏')
+  bb.textContent = { all: t('骨骼'), sel: t('骨骼链'), none: t('骨骼已隐藏') }[mode]
   bb.setAttribute('aria-label', t('骨骼显示：') + { all: t('全部'), sel: t('仅选中链'), none: t('隐藏') }[mode])
   setPressed(bb, mode !== 'none')
   setPressed($('btn-show-mesh'), state.view.showMesh)
   setPressed($('btn-show-images'), state.view.showImages)
+  setPressed($('btn-clean-preview'), !!state.view.cleanPreview)
+  $('viewport').classList.toggle('clean-preview', !!state.view.cleanPreview)
+}
+
+function setCleanPreview(active) {
+  if (active === !!state.view.cleanPreview || (active && viewport.drag)) return
+  state.view.cleanPreview = active
+  syncViewButtons()
+  syncToolButtons()
+  viewport.draw()
+}
+
+function toggleCleanPreview() {
+  setCleanPreview(!state.view.cleanPreview)
+}
+
+function hasFrameSelection() {
+  return state.skel.boneByName.has(state.sel.bone) || state.skel.slotByName.has(state.sel.slot)
+}
+
+function syncFocusSelection() {
+  $('btn-focus-selection').disabled = !hasFrameSelection()
+}
+
+function focusSelection() {
+  if (!viewport.drag && viewport.focusSelection()) setCleanPreview(false)
+}
+
+const toolShortcuts = {
+  q: 'select', w: 'translate', e: 'rotate', r: 'scale', t: 'shear',
+  b: 'bone', m: 'deform', g: 'weight', p: 'paint',
+}
+
+function selectTool(tool) {
+  state.tool = tool
+  if (state.view.cleanPreview) setCleanPreview(false)
+  else {
+    syncToolButtons()
+    viewport.draw()
+  }
+}
+
+function setCanvasOption(key, value) {
+  state.view[key] = value
+  if (state.view.cleanPreview) setCleanPreview(false)
+  else {
+    syncViewButtons()
+    viewport.draw()
+  }
 }
 
 document.querySelectorAll('#toolbar button[data-tool]').forEach((b) => {
-  b.onclick = () => { state.tool = b.dataset.tool; syncToolButtons(); viewport.draw() }
+  b.onclick = () => selectTool(b.dataset.tool)
 })
+installBoneDisplay($('bone-display'),state,viewport,t,desktopPreferences)
 $('btn-show-bones').onclick = () => {
   const mode = state.view.boneMode || 'all'
-  state.view.boneMode = mode === 'all' ? 'sel' : mode === 'sel' ? 'none' : 'all'
-  syncViewButtons()
+  setCanvasOption('boneMode', mode === 'all' ? 'sel' : mode === 'sel' ? 'none' : 'all')
 }
-$('btn-show-mesh').onclick = () => { state.view.showMesh = !state.view.showMesh; syncViewButtons() }
-$('btn-show-images').onclick = () => { state.view.showImages = !state.view.showImages; syncViewButtons() }
+$('btn-show-mesh').onclick = () => setCanvasOption('showMesh', !state.view.showMesh)
+$('btn-show-images').onclick = () => setCanvasOption('showImages', !state.view.showImages)
+$('btn-clean-preview').onclick = toggleCleanPreview
 
 $('btn-play').onclick = togglePlay
 $('playback-rate').onchange = (event) => { state.setPlaybackRate(Number(event.target.value)) }
@@ -706,6 +832,7 @@ $('chk-loop').onchange = (e) => { state.loop = e.target.checked }
 $('btn-zoom-in').onclick = () => { state.zoomAt(viewport.viewW / 2, viewport.viewH / 2, 1.15, viewport.viewW, viewport.viewH) }
 $('btn-zoom-out').onclick = () => { state.zoomAt(viewport.viewW / 2, viewport.viewH / 2, 1 / 1.15, viewport.viewW, viewport.viewH) }
 $('btn-fit').onclick = fit
+$('btn-focus-selection').onclick = focusSelection
 $('btn-help').onclick = () => showHelp()
 $('anim-select').onchange = (e) => { state.setAnim(e.target.value); timeline.draw(); updateTimeReadout() }
 $('tl-prev-anim').onclick = () => cycleAnim(-1)
@@ -733,7 +860,7 @@ timelineScrubber.addEventListener('keydown', (event) => {
   event.preventDefault()
   seekTimeline(state.time + (backwards ? -1 : 1) * (event.shiftKey ? 0.1 : 0.01))
 })
-$('btn-tl-fit').onclick = () => { timeline.scrollT = 0; timeline.pxPerSec = Math.max(60, (timeline.w - 178) / Math.max(0.5, state.duration() || 1)); timeline.draw() }
+$('btn-tl-fit').onclick = () => timeline.fitDuration()
 $('btn-mode-dope').onclick = () => setTimelineMode('dope')
 $('btn-mode-graph').onclick = () => setTimelineMode('graph')
 function setTimelineMode(m) {
@@ -782,12 +909,19 @@ for (const region of [$('viewport'), $('tl-body')]) {
 
 // ---------------------------------------------------------------- 快捷键
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || e.isComposing || e.altKey || sliceEditor.isOpen() ||
+  const folderShortcut=e.altKey && (e.ctrlKey || e.metaKey) && e.code==='KeyS'
+  if (e.defaultPrevented || e.isComposing || (e.altKey && !folderShortcut) || sliceEditor.isOpen() ||
       popup.classList.contains('open') || $('modal-root').classList.contains('open') || document.querySelector('dialog[open]')) return
   const el = e.target
   if (!(el instanceof Element) || el.closest('input, select, textarea, [contenteditable], #yingwu-ai-panel')) return
   const ctrl = e.ctrlKey || e.metaKey
+  if(folderShortcut){e.preventDefault();studio.directory();return}
   const inWorkspace = !!el.closest('#viewport, #timeline')
+  if (!ctrl && e.key === 'Escape' && state.view.cleanPreview && el.closest('#toolbar, #viewport, #timeline')) {
+    e.preventDefault()
+    setCleanPreview(false)
+    return
+  }
   if (!ctrl && (!inWorkspace || el.closest('button, a, [role="button"]'))) return
   const key = /^\p{Letter}$/u.test(e.key) && !/^[a-z]$/i.test(e.key) && /^Key[A-Z]$/.test(e.code)
     ? e.code.slice(3).toLowerCase() : e.key
@@ -809,18 +943,25 @@ document.addEventListener('keydown', (e) => {
     if (k === 'e') { e.preventDefault(); app.exportSpine('3.8.75'); return }
     return
   }
+  if (e.shiftKey && key.toLowerCase() === 'f') {
+    e.preventDefault()
+    focusSelection()
+    return
+  }
+  if ((key === 'PageUp' || key === 'PageDown') && el.closest('#timeline')) {
+    e.preventDefault()
+    timeline.jumpToKeyframe(key === 'PageUp' ? -1 : 1)
+    return
+  }
+  if (state.view.cleanPreview && el.closest('#viewport') && ['Delete', 'Backspace', 'k', 'a'].includes(key)) return
+  if (Object.hasOwn(toolShortcuts, key)) {
+    selectTool(toolShortcuts[key])
+    return
+  }
   switch (key) {
+    case 'v': e.preventDefault(); toggleCleanPreview(); break
     case ' ':
       e.preventDefault(); togglePlay(); break
-    case 'q': state.tool = 'select'; syncToolButtons(); break
-    case 'w': state.tool = 'translate'; syncToolButtons(); break
-    case 'e': state.tool = 'rotate'; syncToolButtons(); break
-    case 'r': state.tool = 'scale'; syncToolButtons(); break
-    case 't': state.tool = 'shear'; syncToolButtons(); break
-    case 'b': state.tool = 'bone'; syncToolButtons(); break
-    case 'm': state.tool = 'deform'; syncToolButtons(); break
-    case 'g': state.tool = 'weight'; syncToolButtons(); break
-    case 'p': state.tool = 'paint'; syncToolButtons(); break
     case 'k': state.keySelection(state.time); timeline.draw(); break
     case 'a': $('btn-autokey').click(); break
     case 'f': fit(); break
@@ -848,7 +989,8 @@ state.on('play', updatePlayButton)
 state.on('doc', () => { updateTitle(); updateAnimSelect(); updateTimeReadout(); timeline.draw() })
 state.on('rebuild', () => { updateTitle(); panels.renderAll(); updateAnimSelect(); timeline.draw(); viewport.draw() })
 state.on('anim', () => { updateAnimSelect(); updateTimeReadout(); timeline.draw(); viewport.draw() })
-state.on('sel', () => { updateTitle() })
+state.on('sel', () => { updateTitle(); syncFocusSelection() })
+state.on('rebuild', syncFocusSelection)
 state.on('cam', () => { updateTitle(); viewport.draw() })
 state.on('view', () => viewport.draw())
 state.on('assets', () => { panels.renderAssets(); updateTitle() })
@@ -902,6 +1044,7 @@ function toast(text, type = '') {
   el.textContent = text
   $('toast-root').appendChild(el)
   setTimeout(() => el.remove(), type === 'err' ? 6400 : 4000)
+  return el
 }
 
 function modal({
@@ -1092,12 +1235,15 @@ function showHelp() {
         <span class="k"><kbd>A</kbd></span><span class="v">${escapeHtml(t("自动关键帧开关"))}</span>
         <span class="k"><kbd>←</kbd> <kbd>→</kbd></span><span class="v">${escapeHtml(t("前后一帧（Shift 十帧）"))}</span>
         <span class="k"><kbd>,</kbd> <kbd>.</kbd></span><span class="v">${escapeHtml(t("前后一帧"))}</span>
+        <span class="k"><kbd>${escapeHtml(t('Page Up'))}</kbd> <kbd>${escapeHtml(t('Page Down'))}</kbd></span><span class="v">${escapeHtml(t('跳到相邻关键帧（时间轴）'))}</span>
         <span class="k"><kbd>${escapeHtml(formatShortcut('Home'))}</kbd> <kbd>${escapeHtml(formatShortcut('End'))}</kbd></span><span class="v">${escapeHtml(t("跳到开头 / 结尾"))}</span>
         <span class="k"><kbd>${escapeHtml(formatShortcut('Del'))}</kbd></span><span class="v">${escapeHtml(t("删除选中关键帧；没有关键帧时删除选中骨骼/插槽"))}</span>
       </div>
       <h4>${escapeHtml(t("视图"))}</h4>
       <div class="kbd-table">
         <span class="k"><kbd>F</kbd></span><span class="v">${escapeHtml(t("适配视图"))}</span>
+        <span class="k"><kbd>${escapeHtml(formatShortcut('Shift+F'))}</kbd></span><span class="v">${escapeHtml(t('定位选中骨骼或插槽'))}</span>
+        <span class="k"><kbd>V</kbd> / <kbd>Esc</kbd></span><span class="v">${escapeHtml(t('切换纯净预览，按 Esc 返回编辑'))}</span>
         <span class="k">${escapeHtml(t("滚轮"))}</span><span class="v">${escapeHtml(t("以光标为中心缩放"))}</span>
         <span class="k">${escapeHtml(t("中键 / 右键拖"))}</span><span class="v">${escapeHtml(t("平移"))}</span>
         <span class="k">${escapeHtml(t("Alt + 左键拖"))}</span><span class="v">${escapeHtml(t("平移"))}</span>
@@ -1122,14 +1268,16 @@ function showCompat() {
     width: 700,
     html: `
       <h4>${escapeHtml(t("已支持"))}</h4>
-      <p><b>Spine 3.8 / 4.x JSON + atlas</b>${escapeHtml(t("：读取骨骼、插槽、皮肤、区域 / 网格 / 加权网格 / 形变、IK / 变换约束、绘制顺序、混合模式、动画曲线（线性 / 阶梯 / 贝塞尔）。导出为 3.8.75 与 4.2.0 两种 JSON，atlas 逐页回写。"))}</p>
+      <p><b>Spine 3.8–4.3 JSON / SKEL + atlas</b> · JSON + atlas → 3.8 / 4.2 / 4.3</p>
       <p><b>Spriter SCML</b>${escapeHtml(t("：读取骨骼与精灵物件、动画时间轴、多动作组；导出可重新导入 Spriter 的 SCML + 图片文件（beta）。"))}</p>
       <p><b>SVG / PNG / JPG / WebP / GIF</b>${escapeHtml(t("：SVG 按图形拆分骨骼 + 贴图；图片进入资源库，双击即可挂到骨骼上。"))}</p>
       <p><b>FLA / XFL</b>${escapeHtml(t("：读取位图图层的位图实例与关键帧（beta）。"))}</p>
       <h4>${escapeHtml(t("已知限制"))}</h4>
-      <p>${escapeHtml(t("· 路径（path）约束：数据可读写编辑，运行时沿路径摆骨尚未实现（路线图 v0.3）。"))}</p>
-      <p>${escapeHtml(t("· 权重 / 自由变形（FFD）绘制工具：数据与渲染已支持，编辑器内的刷权重工具待补。"))}</p>
-      <p>${escapeHtml(t("· Live2D moc3 为闭源二进制格式，无法合法解析；可用分层 PNG / PSD 导入替代（路线图）。"))}</p>
+      <p>Spine 4.3 · IK / Path / Physics / Slider / Transform · <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> · ${escapeHtml(t('增量保存到工程目录…'))}</p>
+      <p>${escapeHtml(t('约束与物理'))} · 影舞使用独立的弹簧模拟。物理、路径与混合结果可能与外部播放器不同。</p>
+      <p>Spriter SCML · 可编辑的骨架会简化网格和约束。选择 PNG × FPS 可将整角色烘焙为逐帧图像。</p>
+      <p>Unity / Godot · PNG + JSON + C# / GDScript · 不包含可编辑的运行时骨架。</p>
+      <p>Live2D · 可用分层图片建立参数与纠形动画，不支持直接编辑 moc3。</p>
       <p>${escapeHtml(t("· 网格「UV 上下镜像」是部分第三方管线（Unity 纹理）的差异，可在「视图」菜单里开关。"))}</p>
     `,
   })
@@ -1168,7 +1316,7 @@ async function openLocalBrowser(startPath) {
       }
       for (const d of r.dirs) html += row('📁', d.name, d.path, 'dir')
       for (const f of r.files) {
-        const isProj = /\.(json|ossa|skel|svg|ai|pdf|cdr|zip|dyn|tex)$/i.test(f.name) || /^(anim|build)\.bin$/i.test(f.name)
+        const isProj = /\.(json|ossa|skel(?:\.bytes)?|svg|ai|pdf|cdr|zip|dyn|tex)$/i.test(f.name) || /^(anim|build)\.bin$/i.test(f.name)
         html += row(isProj ? '🎬' : '🖼', f.name, f.path, isProj ? 'file' : 'other', `${Math.round(f.size / 1024)} KB`)
       }
       list.innerHTML = html || `<div class="muted" style="padding:8px">${escapeHtml(t("（空目录）"))}</div>`
@@ -1268,7 +1416,7 @@ function showPathAudit() {
   modal({
     title: t('路径约束自检'),
     width: 720,
-    html: html + `<p class="muted" style="margin-top:8px">${escapeHtml(t("闭合且点数 = 3×曲线数 → 走 Spine 精确求解；其余（开放路径等）→ 按逐点折线近似，保证链式骨骼能跟随路径。"))}</p>`,
+    html: html + '<p class="muted">闭合曲线和符合条件的 4.x 开放曲线按贝塞尔路径求解。其他可用路径按折线近似。</p>',
     actions: [{ label: t('关闭') }],
   })
 }
@@ -1276,7 +1424,7 @@ function showPathAudit() {
 function showAbout() {  modal({
     title: t('关于影舞'),
     width: 520,
-    html: `<p><b>${escapeHtml(t("影舞 0.3"))}</b> ${escapeHtml(t("· 二维骨骼动画编辑器"))}</p>
+    html: `<p><b>${escapeHtml(t("影舞") + " " + appVersion)}</b> ${escapeHtml(t("· 二维骨骼动画编辑器"))}</p>
       <p>${escapeHtml(t("纯浏览器运行（WebGL2 + ES Modules，零第三方依赖），数据模型与 Spine JSON 对齐，可读写 Spine 3.8 / 4.x。"))}</p>
       <p>${escapeHtml(t("本工具不复用 Spine 的闭源编辑器代码；格式语义参考 Spine 官方运行时文档与公开运行时行为实现。"))}</p>
       <p class="muted">${escapeHtml(t("键盘快捷键与操作提示可从帮助菜单打开。"))}</p>`,
@@ -1387,10 +1535,14 @@ async function sniffFirst(files) {
 
 // ---------------------------------------------------------------- 启动
 // ---------------------------------------------------------------- 导出 SCML
-async function exportScmlPack(bakeMeshes = false) {
+async function exportScmlPack(bakeMeshes = false, variants = false) {
+  const revision = state.revision
+  const encode = variants ? (await import('./core/scml.js')).exportScmlVariants : exportScml
+  const { text, textures, warnings } = encode(state.doc, state.assets, { duration: state.duration(), entityName: state.projectName, meshBake: bakeMeshes, skinLayers:state.skel.skinLayers })
+  if (warnings.length && !await studio.confirmReport('Spriter SCML',{warnings})) return
   return exportFolder('SCML 导出失败：', `${state.projectName || 'project'}-scml${bakeMeshes ? '-baked' : ''}.zip`, async () => {
+    if (state.revision!==revision) throw new Error(t('选择保存位置时切换了工程，请重新导出。'))
     state.emit('toast', { text: t('正在准备导出文件…') })
-    const { text, textures } = exportScml(state.doc, state.assets, { duration: state.duration(), entityName: state.projectName, meshBake: bakeMeshes })
     const files = [{ name: (state.projectName || 'project') + '.scml', data: text }]
     const seen = new Set()
     for (const t of textures) {
@@ -1414,7 +1566,7 @@ function escapeAttr(s) { return escapeHtml(s) }
 
 // ---------------------------------------------------------------- 启动
 async function boot() {
-  syncToolButtons(); syncViewButtons()
+  syncToolButtons(); syncViewButtons(); syncFocusSelection()
   restoreTimelineUnit()
   $('btn-autokey').classList.toggle('on', state.autoKey)
   $('chk-loop').checked = state.loop
@@ -1435,11 +1587,19 @@ async function boot() {
     console.error(e)
   }
   fit()
+  const surfaces = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      if (target === $('viewport')) refitCanvas()
+      else timeline.resize()
+    }
+  })
+  surfaces.observe($('viewport'))
+  surfaces.observe($('tl-body'))
   requestAnimationFrame(loop)
 }
 
 // 调试入口
-window.OSSA = { state, panels, timeline, viewport, app, renderer }
+window.OSSA = { state, panels, timeline, viewport, app, renderer, studio }
 
 // 工具内 AI 助手
 if (desktopPreferences) window.yingwuDesktopPreferences = desktopPreferences

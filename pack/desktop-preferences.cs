@@ -13,7 +13,7 @@ sealed class DesktopPreferences
     static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Yingwu.Desktop.Assistant.Preferences");
     static readonly Dictionary<string, string[]> Fields = new Dictionary<string, string[]>
     {
-        { "ui", new[] { "language", "timelineUnit" } },
+        { "ui", new[] { "language", "timelineUnit", "boneDisplay" } },
         { "settings", new[] { "baseURL", "model", "proxy", "apiKey", "rememberKey" } },
         { "config", new[] { "user", "persona", "memory", "rules" } },
         { "learning", new[] { "enabled", "append", "reflections" } },
@@ -132,6 +132,7 @@ sealed class DesktopPreferences
                 object candidate = changes[field];
                 if (section.Key == "ui" && field == "language" && !IsLanguage(candidate as string)) continue;
                 if (section.Key == "ui" && field == "timelineUnit" && !Equals(candidate, "time") && !Equals(candidate, "frames")) continue;
+                if (field == "boneDisplay" && (!(candidate is string) || ((string)candidate).Length > 256)) continue;
                 values[field] = candidate;
             }
             if (section.Key == "settings" && !Equals(Get(values, "rememberKey"), true)) values.Remove("apiKey");

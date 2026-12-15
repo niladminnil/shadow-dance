@@ -1,6 +1,6 @@
 # OSSA 运行时 SDK
 
-零依赖、引擎无关的播放层。只依赖 `src/core` 的纯数学模块，不碰 DOM/WebGL。
+播放层无需第三方库。保留仓库中的 `runtime`、`src/core` 和 `src/render` 相对路径。它复用几何和纹理坐标函数，不要求宿主创建 WebGL 上下文。宿主负责解码图集和图片。
 
 ```js
 import { createRuntime, buildDrawList } from './runtime/ossa-runtime.js'
@@ -28,10 +28,29 @@ function frame(dt) {
 | `state.update(dt)` | 返回本帧触发的事件数组 |
 | `state.on(type, fn)` / `off` | `start` / `end` / `complete` / `event` / `mixComplete` |
 | `state.timeScale` | 全局速度（0 = 暂停） |
-| `buildDrawList(skeleton, assets)` | 世界顶点 + 图集 UV + 三角索引 |
+| `buildDrawList(skeleton, assets, options)` | 按当前绘制顺序生成世界顶点、纹理、UV、颜色、混合与三角索引，支持 hidden、clip、meshFlipV |
+
+## 驱动原生工程的状态机
+
+使用状态机时，由它独立推进骨架。不要在同一帧再用 `rt.state.update` 覆写结果。
+
+```js
+import { createRuntime, MotionController, buildDrawList } from './runtime/ossa-runtime.js'
+const rt = createRuntime(project, atlasText, decodedImages)
+const controller = new MotionController(rt.skeleton, 'idle')
+const stopListening = controller.listen(canvas)
+controller.bind({ Move: 1, ParamAngleZ: 8 })
+function frame(dt) {
+  controller.update(dt)
+  return buildDrawList(rt.skeleton, rt.assets, { hidden: new Set(project.editor?.hiddenSlots || []) })
+}
+// 卸载时调用 stopListening()
+```
+
+参数可通过 `controller.set(name, value)` 覆盖。按转换列表从上到下检查，第一条满足条件的转换生效。普通动画队列及事件回调仍由 AnimationState 提供。
 
 ## 与 Spine 官方 runtime 的差异
 
 - 交叉淡入走 `Skeleton.applyAnimationLayers()`：先各自完整采样再按权重混合，附件/变形/绘制顺序由权重大的一层决定（Spine 是逐属性 mix，观感基本一致，极端情况下 deform 不会平滑过渡）。
-- 裁剪附件（clipping）不生成掩膜：绘制列表只给可见附件，裁剪需要引擎自己用 stencil/scissor 实现。
+- 绘制列表默认使用 CPU 裁剪，切割处插值 UV。宿主自行裁剪时可传 `{clip:false}`。
 - 双色染色数据已随绘制列表输出（`color` / `dark`），但公式由宿主决定；OSSA 自身的 WebGL 渲染用 `texture.rgb * light + dark * (1 - alpha)`。

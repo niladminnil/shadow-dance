@@ -39,7 +39,7 @@ class WebGLRenderService extends RenderService {
     const cam = { x: b.x + b.w / 2, y: b.y + b.h / 2, zoom }
     const bg = spec.background === 'transparent' || !spec.background ? [0, 0, 0, 0] : spec.background
     this.renderer.begin(cam, { w: W, h: H }, bg)
-    this.renderer.drawSkeleton(state.skel, state.assets, { showImages: true, meshFlipV: spec.meshFlipV === true })
+    this.renderer.drawSkeleton(state.skel, state.assets, { showImages: true, hidden: state.hiddenSlots, meshFlipV: spec.meshFlipV ?? state.meshFlipV })
     this.renderer.flush()
     const blob = await new Promise((res) => this.renderer.canvas.toBlob(res, 'image/png'))
     this.renderer.resize()
@@ -160,9 +160,8 @@ export function installHeadlessApi() {
       const out = await service.renderFrame({ ...spec, state })
       const pixelHash = await sha256(out.png)
       const contentHash = await sha256(stableStringify(state.doc))
-      const visible = state.doc.slots
-        .filter((s) => s.attachment && !state.hiddenSlots.has(s.name))
-        .map((s) => s.name)
+      const ordered = state.skel.drawOrder.map(i => state.skel.slots[i])
+      const visible = ordered.filter(s => !state.hiddenSlots.has(s.name) && state.skel.currentAttachment(s)).map(s => s.name)
       return {
         pngBase64: bytesToBase64(out.png),
         width: out.width,
@@ -172,16 +171,11 @@ export function installHeadlessApi() {
         contentHash,
         pixelHash,
         visible,
-        drawOrder: state.doc.slots.map((s) => s.name),
+        drawOrder: ordered.map(s => s.name),
       }
     },
-    async validate({ txn } = {}) {
-      const { state } = activeWorkspace(txn)
-      const errors = []
-      for (const s of state.doc.slots) {
-        if (!state.doc.bones.some((b) => b.name === s.bone)) errors.push({ code: 'SLOT_BONE_MISSING', slot: s.name, bone: s.bone })
-      }
-      return { ok: errors.length === 0, errors }
+    async validate({ txn, version } = {}) {
+      return activeWorkspace(txn).commands['doc.validate'].run({ version })
     },
     async tools() {
       return Object.entries(workspace.commands).map(([name, c]) => ({ name, write: !!c.write, editsSession: !!c.editsSession, schema: c.schema }))

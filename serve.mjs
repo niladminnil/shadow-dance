@@ -3,7 +3,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { pipeline } from 'node:stream/promises'
 import { createFileAccess, createScope, envRoots, httpError, isWithin, resolveInScope } from './src/server/file-access.mjs'
@@ -309,7 +309,7 @@ const server = http.createServer(async (req, res) => {
           const entry = await access.read(full).catch(() => null)
           if (!entry) continue
           const s = await fs.promises.stat(entry.realPath).catch(() => null)
-          files.push({ name: e.name, path: full, size: s ? s.size : 0, ext })
+          files.push({ name: e.name, path: full, size: s ? s.size : 0, modified: s?.mtimeMs || 0, ext })
         }
       }
       dirs.sort((a, b) => a.name.localeCompare(b.name))
@@ -329,6 +329,9 @@ const server = http.createServer(async (req, res) => {
         if (!stat.isFile()) throw httpError(404, '文件不存在')
         if (stat.size > 80 * 1024 * 1024) throw httpError(413, '文件过大')
         const buf = await handle.readFile()
+        if (u.searchParams.get('digest') === '1') {
+          return sendJson(res,200,{size:buf.length,sha256:createHash('sha256').update(buf).digest('hex')})
+        }
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
         return res.end(buf)
       } finally {
