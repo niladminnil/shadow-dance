@@ -1,10 +1,12 @@
 // 骨匠 OSSA — 导入 / 导出 / 工程文件
+import { attachPaint, mapPaint, paintForSave } from '../core/paint-layers.js'
 import { normalizeDoc, serializeDoc, cloneDoc, animationDuration, createEmptyDoc, spineExportReport } from '../core/spine.js'
 import { Assets, imageFromBlob, imageFromUrl, normName, originalPng } from '../core/assets.js'
 import { buildAtlas, parseAtlas } from '../core/atlas.js'
 import { packLoosePages, applyMeshUvRemap } from '../core/pack.js'
 import { unzip, zip } from '../core/zip.js'
 import { isImageName, sniffBytes } from '../core/sniff.js'
+import { exportSkel } from '../core/skel-write.js'
 import { parseSkel } from '../core/skel.js'
 import { recommendSkinLayers } from '../core/appearance.js'
 import { importDragonBones, atlasToRegions } from '../core/dragonbones.js'
@@ -878,7 +880,10 @@ export function buildDocFromPsd(parsed, name, assets) {
     const parentBox = parentKey ? groupBox.get(parentKey) : { x0: 0, y0: 0, x1: W, y1: H }
     const cx = (box.x0 + box.x1) / 2 - (parentBox.x0 + parentBox.x1) / 2
     const cy = (box.y0 + box.y1) / 2 - (parentBox.y0 + parentBox.y1) / 2
-    const bn = addBone(gname, parentBone.name, cx, -cy)
+    // Layers in two different groups may have the same local group name.
+    let unique = gname || 'group'
+    for (let n=2; boneByName.has(unique); n++) unique=(gname || 'group')+'_'+n
+    const bn = addBone(unique, parentBone.name, cx, -cy)
     groupBone.set(key, bn)
   }
 
@@ -1349,7 +1354,9 @@ export async function loadLocalBundle(state, jsonPath, renderer, opts = {}) {
 /** 导出 Spine 兼容文件（json + atlas + png；默认直接写目录或逐文件，不打包 zip） */
 export async function exportSpine(state, version = '3.8.75', opts = {}) {
   const report = spineExportReport(state.doc, version)
-  const doc = serializeDoc(state.doc, { version, strict: opts.strict })
+  const binary = opts.format === 'skel'
+  if (binary) report.adapter='spine-skel'
+  const doc = binary ? cloneDoc(state.doc) : serializeDoc(state.doc, { version, strict: opts.strict })
   const pages = atlasPagesFromAssets(state.assets)
   let outPages = pages
   let remap = []
@@ -1370,11 +1377,11 @@ export async function exportSpine(state, version = '3.8.75', opts = {}) {
     }
   }
   if (remap.length) applyMeshUvRemap(doc, remap)
-  const json = JSON.stringify(doc, null, 1)
+  const skeleton = binary ? exportSkel(doc, {version, omitStudio:opts.omitStudio}) : JSON.stringify(doc, null, 1)
   const files = []
   const base = state.projectName || 'skeleton'
   const atlasName = base + '.atlas'
-  const jsonName = base + '.json'
+  const skeletonName = base + (binary ? '.skel' : '.json')
   if (outPages.length) {
     files.push({ name: atlasName, data: buildAtlas(outPages) })
     for (const p of outPages) {
@@ -1382,8 +1389,8 @@ export async function exportSpine(state, version = '3.8.75', opts = {}) {
       files.push({ name: p.name, data: await imageToBytes(p.image) })
     }
   }
-  files.push({ name: jsonName, data: json })
-  const name = `${state.projectName || 'skeleton'}-spine${version.split('.').slice(0,2).join('')}.zip`
+  files.push({ name: skeletonName, data: skeleton })
+  const name = `${state.projectName || 'skeleton'}-spine${version.split('.').slice(0,2).join('')}${binary ? '-skel' : ''}.zip`
   const bytes = zip(files)
   let delivery = null
   if (opts.download !== false) {
@@ -1443,10 +1450,15 @@ export async function saveProject(state, opts = {}) {
   const revision = state.revision
   const payload = projectHeader(state)
   // imageToBytes 在第一次 await 前把像素复制到临时画布。
-  const encode = async ({ image, ...metadata }) => ({
-    ...metadata,
-    image: image ? await blobToDataUrl(originalPng(image)?.blob ?? await imageToBytes(image)) : null,
-  })
+  const encodePixels = async image => blobToDataUrl(originalPng(image)?.blob ?? await imageToBytes(image))
+  const encode = async ({ image, paint, ...metadata }) => {
+    const archive=paintForSave(paint)
+    return {
+      ...metadata,
+      image: image ? await encodePixels(image) : null,
+      ...(archive ? { paint: await mapPaint(archive, encodePixels) } : {}),
+    }
+  }
   const [pages, images] = await Promise.all([
     Promise.all([...state.assets.pages.values()].map(encode)),
     Promise.all([...state.assets.images.values()].map(encode)),
@@ -1504,9 +1516,12 @@ async function restoreProject(state, data, renderer, revision) {
     const loosePageNames = new Set((data.assets?.images || []).map((im) => /\.(png|jpe?g|webp)$/i.test(im.name) ? im.name : im.name + '.png'))
     assets.addRegions([], pages.filter((page) => !loosePageNames.has(page.name)))
   }
+  for (const page of pages) if(page.paint)await attachPaint(assets.pages.get(page.name),page.paint,imageFromDataUrl)
   for (const im of data.assets?.images || []) {
     const image = await imageFromDataUrl(im.image)
-    assets.addImage(im.name, image)
+    const record=assets.addImage(im.name, image)
+    if(typeof im.artName==='string')record.artName=im.artName.slice(0,90)
+    if(im.paint)await attachPaint(record,im.paint,imageFromDataUrl)
   }
   if (revision!=null && state.revision!==revision) throw new Error('工程已变化，取消载入')
   state.loadDoc(data.doc, assets, {

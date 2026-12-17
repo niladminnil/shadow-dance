@@ -274,9 +274,10 @@ async function main() {
         if (out) await writeCommandOutput(out, bytes)
         result = { ...meta, out, bytes: bytes.length, ...(args.returnData ? { pngBase64 } : {}) }
       }
-      if (name === 'project.exportPackage' && result?.result?.zipBase64 && args.out) {
-        const { zipBase64, ...meta } = result.result
-        const bytes = Buffer.from(zipBase64, 'base64')
+      const field = name === 'export.skel' ? 'skelBase64' : name === 'project.exportPackage' ? 'zipBase64' : null
+      if (field && result?.result?.[field] && args.out) {
+        const { [field]: encoded, ...meta } = result.result
+        const bytes = Buffer.from(encoded, 'base64')
         const out = options.dryRun ? null : args.out
         if (out) await writeCommandOutput(out, bytes)
         result = { ...result, result: { ...meta, out, bytes: bytes.length } }

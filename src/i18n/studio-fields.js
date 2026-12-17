@@ -1,5 +1,11 @@
 // Studio forms use their own vocabulary so field names do not override the application menu.
 export const studioFieldMessages = {
+  '自动口型': ['Automatic lip sync','自動リップシンク','Автосинхронизация губ','Automatische Lippensynchronisation'],
+  '闭口': ['Closed','閉じる','Закрытый рот','Geschlossen'],
+  '张口': ['Open','開く','Открытый рот','Offen'],
+  '半开': ['Half open','半開き','Полуоткрытый рот','Halb offen'],
+  '齿音': ['Sibilant','歯擦音','Свистящие','Zischlaute'],
+  '生成口型切换帧': ['Generate mouth keys','口形キーを生成','Создать ключи рта','Mund-Keyframes erstellen'],
   '撤销': ['Undo','元に戻す','Отменить','Rückgängig'],
   '重做': ['Redo','やり直す','Повторить','Wiederholen'],
   '编辑': ['Edit','編集','Изменить','Bearbeiten'],

@@ -1,6 +1,9 @@
 // 萤火 — 页面内命令注册表（阶段 2）：写命令 / dry-run / diff / txn
 // 每个命令：{ write, schema, run(state, args) }
-import { cloneDoc, serializeDoc, docStats, spineExportReport } from '../core/spine.js'
+import { normalizeDoc, cloneDoc, serializeDoc, docStats, spineExportReport } from '../core/spine.js'
+import { directMotion } from '../core/direction.js'
+import { rolePlan, applyRolePlan } from '../editor/role-rig.js'
+import { rigLayers } from '../editor/layer-rig.js'
 import { validateDoc } from '../core/validate.js'
 import { decodeMesh, encodeMesh, limitInfluences, splitVertices, setVertexLock } from '../core/mesh.js'
 import { beginStroke, endStroke, stampPath, usedBounds, sessionSummary } from '../core/sliceedit.js'
@@ -121,11 +124,77 @@ export function makeCommands(state, context = {}) {
         return { ...sessionSummary(sliceSession), used: usedBounds(sliceSession) }
       },
     },
+    'audio.mouth': {
+      write:true,
+      schema:{track:'number',slot:'string',anim:'string?',closed:'string',open:'string',half:'string?',teeth:'string?',rounded:'string?',fps:'number?',replace:'boolean?',cues:'object?',mapping:'object?'},
+      run:async args=>{
+        const {planMouth}=await import('../core/lip-sync.js')
+        const plan=await planMouth(state,args)
+        state.commit('自动口型',()=>{plan.apply();state.rebuild()})
+        return plan.report
+      },
+    },
+    'motion.retarget': {
+      write:true,schema:{source:'object',name:'string',options:'object'},
+      run:async ({source,name,options})=>{
+        const {retargetAnimation}=await import('../core/retarget.js')
+        const doc=normalizeDoc(cloneDoc(source?.app==='ossa' ? source.doc : source))
+        return installMotion(state,name,retargetAnimation(doc,state.doc,options))
+      },
+    },
+    'motion.simplify': {
+      write:true,schema:{source:'string',name:'string',options:'object?'},
+      run:async ({source,name,options})=>{
+        const {simplifyMotion}=await import('../core/key-reduction.js')
+        if (!Object.hasOwn(state.doc.animations,source)) throw Error('Unknown clip '+source)
+        return installMotion(state,name,simplifyMotion(state.doc.animations[source],options))
+      },
+    },
+    'motion.direct': {
+      write:true, schema:{name:'string',text:'string?',beats:'object[]?',mapping:'object?',intensity:'number?',tempo:'number?'},
+      run:args=>installMotion(state,args.name,directMotion(state.doc,args)),
+    },
+    'motion.cycle': {
+      write:true,schema:{name:'string',duration:'number?',pose:'string?',channels:'object[]'},
+      run:async args=>{
+        const {cycleMotion}=await import('../core/cycle-motion.js')
+        return installMotion(state,args.name,cycleMotion(state.doc,args))
+      },
+    },
+    'motion.capture': {
+      write:true, schema:{name:'string',capture:'object',options:'object?'},
+      run:async ({name,capture,options})=>{
+        const {retargetMotion}=await import('../core/mocap.js')
+        return installMotion(state,name,retargetMotion(state.doc,capture,options))
+      },
+    },
+    'rig.contour': {
+      write:true, schema:{slots:'array?',detail:'number?',link:'boolean?'},
+      run:({slots,detail=24,link=true})=>{
+        if(!Number.isInteger(detail)||detail<6||detail>48||typeof link!=='boolean') throw Error('Expected detail 6–48 and link boolean')
+        const plan=rolePlan(state,{detail})
+        if(slots!==undefined){
+          if(!Array.isArray(slots)||!slots.length||slots.some(name=>!plan.layers.some(x=>x.slot===name)))
+            throw Error('Unknown or ineligible layer')
+          const keep=new Set(slots)
+          for(const entry of plan.layers)entry.enabled=keep.has(entry.slot)
+        }
+        plan.link=link
+        return {...applyRolePlan(state,plan),skipped:plan.skipped}
+      },
+    },
+    'rig.layers': {
+      write:true, schema:{slots:'array?',mode:'string?'},
+      run:args=>rigLayers(state,args),
+    },
     'bone.create': {
       write: true,
       schema: { name: 'string?', parent: 'string?', x: 'number?', y: 'number?' },
       run: (a) => {
-        const generated = state.addBone(a.parent || a.parentName || null, { x: a.x || 0, y: a.y || 0 })
+        if (a.name && state.skel.boneByName.has(a.name)) throw Object.assign(Error('Duplicate bone '+a.name),{code:'CONFLICT'})
+        const parent=a.parent || a.parentName || null
+        if (parent && !state.skel.boneByName.has(parent)) throw Object.assign(Error('Missing parent '+parent),{code:'NOT_FOUND'})
+        const generated = state.addBone(parent, { x: a.x || 0, y: a.y || 0 })
         let name = generated
         if (a.name && a.name !== generated) {
           const clash = state.doc.bones.find((b) => b.name === a.name)
@@ -180,7 +249,10 @@ export function makeCommands(state, context = {}) {
     'anim.create': {
       write: true,
       schema: { name: 'string' },
-      run: (a) => ({ name: runEdit('新建动画', () => state.addAnimation(a.name)) }),
+      run: (a) => {
+        if (!a.name || a.name in state.doc.animations) throw Object.assign(Error('Missing or duplicate animation name'),{code:'CONFLICT'})
+        return { name: runEdit('新建动画', () => state.addAnimation(a.name)) }
+      },
     },
     'anim.rename': {
       write: true,
@@ -296,14 +368,24 @@ export function makeCommands(state, context = {}) {
         return { text, bytes: new TextEncoder().encode(text).length, report: spineExportReport(state.doc, version) }
       },
     },
+    'export.skel': {
+      write:false,
+      schema:{version:'string?', omitStudio:'boolean?', out:'string?'},
+      run:async ({version='4.2.0',omitStudio=false}={}) => {
+        const {exportSkel}=await import('../core/skel-write.js')
+        const bytes=exportSkel(state.doc,{version,omitStudio})
+        return {version,bytes:bytes.length,report:{...spineExportReport(state.doc,version),adapter:'spine-skel'},skelBase64:bytesToBase64(bytes)}
+      },
+    },
     'project.exportPackage': {
       write: false,
-      schema: { version: 'string?', pack: 'boolean?', maxSize: 'number?', rotate: 'boolean?', padding: 'number?', filter: 'string?' },
+      schema: { version: 'string?', format:'string?', omitStudio:'boolean?', pack: 'boolean?', maxSize: 'number?', rotate: 'boolean?', padding: 'number?', filter: 'string?' },
       run: async (a) => {
         if (typeof document === 'undefined') throw Object.assign(new Error('export needs browser'), { code: 'NO_DOM' })
         const { exportSpine } = await import('../editor/io.js')
-        const res = await exportSpine(state, a.version || '3.8.75', {
-          download: false, pack: a.pack, maxSize: a.maxSize, rotate: a.rotate, padding: a.padding, filter: a.filter,
+        if (a.format!=null && !['json','skel'].includes(a.format)) throw Error('Expected json or skel')
+        const res = await exportSpine(state, a.version || (a.format==='skel'?'4.2.0':'3.8.75'), {
+          download: false, format:a.format, omitStudio:a.omitStudio, pack: a.pack, maxSize: a.maxSize, rotate: a.rotate, padding: a.padding, filter: a.filter,
         })
         return { name: res.name, bytes: res.bytes, fileNames: res.fileNames, pages: res.pages, packed: res.packed, report: res.report, zipBase64: bytesToBase64(res.data) }
       },
@@ -428,6 +510,17 @@ export function makeCommands(state, context = {}) {
     },
   }
   return cmds
+}
+
+function installMotion(state,name,{animation,report}) {
+  if(typeof name!=='string' || !name.trim() || name in state.doc.animations)
+    throw Error('A new, unique animation name is required')
+  state.commit('导入动作',()=>{
+    state.doc.animations[name]=animation
+    state.rebuild()
+    state.setAnim(name)
+  })
+  return {name,...report}
 }
 
 function meshTarget(state, { slot, attachment }) {

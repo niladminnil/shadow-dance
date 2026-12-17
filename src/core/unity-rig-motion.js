@@ -1,9 +1,20 @@
+import {fxMotion} from './unity-rig-fx.js'
+import {physicsSource} from './unity-rig-physics.js'
+import {transformData,transformSource} from './unity-rig-transform.js'
+import {ikSource} from './unity-rig-ik.js'
+import {clippingSource} from './unity-rig-clipping.js'
+
 export const motionSource = String.raw`// Standalone C# solver. Unity deserializes the same data as the offline verifier.
 using System;
 using System.Collections.Generic;
 namespace ShadowDance.RigRuntime {
     [Serializable] public class Rig {
         public int schema, textureCount;
+        public bool hasDark, hasMasks, modern;
+        public IK[] ik;
+        public Follow[] follows;
+        public int[] stack;
+        public Body[] physics;
         public string initialClip, initialSkin;
         public Bone[] bones;
         public int[] topology;
@@ -12,6 +23,7 @@ namespace ShadowDance.RigRuntime {
         public Skin[] skins;
         public Art[] art;
         public Clip[] clips;
+        public FxProgram[] fx;
     }
     [Serializable] public class Bone { public string name; public int parent; }
     [Serializable] public class Slot { public string name, attachment, blend; }
@@ -19,11 +31,34 @@ namespace ShadowDance.RigRuntime {
     [Serializable] public class Art {
         public string name;
         public int slot, texture;
+        public bool pma,mask,inverse;
+        public int endSlot;
         public int[] counts, joints, triangles, frames;
         public int setupFrame;
         public double[] bind, uv, tint;
     }
+${transformData}
+    [Serializable] public class Body {
+        public string name,scaleY;
+        public int bone,channel;
+        public double length,unit,step,massInverse,limit,x,y,rotate,shearX,scaleX;
+    }
+    [Serializable] public class Reset { public int index; public double time; }
+    [Serializable] public class IK {
+        public string name;
+        public int root,child,target,channel;
+        public double length;
+        public bool uniform,volume;
+        public IkFlags setup;
+    }
+    [Serializable] public class IkFlags {
+        public int index;
+        public double time;
+        public bool bendPositive,compress,stretch;
+    }
     [Serializable] public class Clip {
+        public IkFlags[] ikFlags;
+        public Reset[] resets;
         public string name;
         public double duration;
         public Track[] tracks;
@@ -69,10 +104,14 @@ namespace ShadowDance.RigRuntime {
             };
         }
     }
+${fxMotion}
+${clippingSource}
     public class Surface {
+        public bool clipped;
+        public List<ClipVertex> triangles;
         public int art = -1;
         public double[] xy = new double[0];
-        public readonly double[] color = new double[4];
+        public readonly double[] color = new double[4], dark = new double[3];
     }
 
     public sealed class Motion {
@@ -86,6 +125,11 @@ namespace ShadowDance.RigRuntime {
         public int SkinIndex {get; private set;}
         public bool Loop {get; private set;}
         public bool Finished {get {return !Loop && Time >= Current.duration;}}
+        readonly Clipping clipping;
+        readonly double[] local;
+        readonly int[] first,limit;
+        readonly IkFlags[] flags;
+        readonly Spring[] springs;
         readonly string[] attachments;
         readonly Dictionary<string,int>[] choices;
         readonly Dictionary<string,int> boneIndices = new Dictionary<string,int>();
@@ -97,12 +141,27 @@ namespace ShadowDance.RigRuntime {
         int revision;
 
         public Motion(Rig data) {
-            if (data==null || data.schema!=1) throw new ArgumentException("Unsupported ShadowDance rig");
+            if (data==null || (data.schema<1 || data.schema>3)) throw new ArgumentException("Unsupported ShadowDance rig");
             rig=data;
+            if (rig.hasMasks) clipping=new Clipping();
             int n=data.bones.Length, count=data.slots.Length;
             for (int i=0;i<n;i++) boneIndices.Add(data.bones[i].name,i);
             world=new Matrix[n];
             offsets=new double[n*3];
+            if (rig.physics!=null && rig.physics.Length>0) {
+                springs=Array.ConvertAll(rig.physics,b=>new Spring(b));
+            }
+            if (rig.schema==3 || springs!=null || rig.ik!=null && rig.ik.Length>0) {
+                local=new double[n*7];
+                first=new int[n]; limit=new int[n];
+                flags=new IkFlags[rig.ik==null?0:rig.ik.Length];
+                for (int i=n-1;i>=0;i--) {
+                    int j=rig.topology[i], parent=rig.bones[j].parent;
+                    first[j]=i;
+                    limit[j]=Math.Max(i+1,limit[j]);
+                    if (parent>=0) limit[parent]=Math.Max(limit[parent],limit[j]);
+                }
+            }
             pose=new double[data.setup.Length]; previous=new double[pose.Length];
             corrections=new double[n*6]; previousCorrections=new double[n*6];
             surfaces=new Surface[count]; order=new int[count]; attachments=new string[count];
@@ -124,6 +183,7 @@ namespace ShadowDance.RigRuntime {
         public void SelectSkin(string name) {
             int index=Array.FindIndex(rig.skins,s=>s.name==name);
             if (index<0) throw new ArgumentException("Unknown skin: "+name);
+            ResetPhysics();
             SkinIndex=index;
             foreach (var map in choices) map.Clear();
             foreach (int id in rig.skins[index].items) {
@@ -140,11 +200,13 @@ namespace ShadowDance.RigRuntime {
                 Array.Copy(pose,previous,pose.Length);
                 Array.Copy(corrections,previousCorrections,corrections.Length);
             }
+            ResetPhysics();
             Current=clip; Loop=loop; Time=elapsed=0; start=true; revision++;
             Array.Clear(deforms,0,deforms.Length);
             foreach (var d in clip.deforms) deforms[d.art]=d;
             Array.Clear(sequences,0,sequences.Length);
-            foreach (var sequence in clip.sequences) sequences[sequence.art]=sequence;
+            // Early schema-1 exports predate sequence timelines.
+            if (clip.sequences!=null) foreach (var sequence in clip.sequences) sequences[sequence.art]=sequence;
             Evaluate();
         }
         public void Seek(double seconds) {
@@ -159,6 +221,7 @@ namespace ShadowDance.RigRuntime {
             if (!(seconds>0) || Double.IsInfinity(seconds)) return;
             int id=++revision;
             double end=Current.duration;
+            if (Loop && end>0 && Time+seconds>=end) ResetPhysics();
             elapsed+=seconds;
             if (end>0 && Loop && (OnEvent==null || Current.events.Length==0)) {
                 Time=(Time+seconds)%end;
@@ -232,7 +295,7 @@ namespace ShadowDance.RigRuntime {
             }
             return lo-1;
         }
-        void Evaluate() {
+        void Kinematics(double Time) {
             Array.Copy(rig.setup,pose,pose.Length);
             foreach (var track in Current.tracks) {
                 var keys=track.keys;
@@ -257,7 +320,24 @@ namespace ShadowDance.RigRuntime {
                 }
                 for (int i=0;i<corrections.Length;i++) corrections[i]=Lerp(previousCorrections[i],corrections[i],amount);
             }
-            foreach (int j in rig.topology) {
+            if (local!=null) {
+                Array.Copy(pose,local,local.Length);
+                for (int i=0;i<world.Length;i++) {
+                    local[i*7]+=offsets[i*3]; local[i*7+1]+=offsets[i*3+1]; local[i*7+2]+=offsets[i*3+2];
+                }
+                foreach (int j in rig.topology) Compose(j);
+                for (int i=0;i<flags.Length;i++) flags[i]=rig.ik[i].setup;
+                foreach (var key in Current.ikFlags) {
+                    if (key.time>Time && (float)key.time!=Time) break;
+                    flags[key.index]=key;
+                }
+                if (rig.schema==3) {
+                    foreach (int index in rig.stack) {
+                        if (index>=0) SolveIK(rig.ik[index],flags[index]);
+                        else FollowTarget(rig.follows[~index]);
+                    }
+                } else for (int i=0;i<flags.Length;i++) SolveIK(rig.ik[i],flags[i]);
+            } else foreach (int j in rig.topology) {
                 int p=j*7, k=j*6, o=j*3;
                 const double rad=Math.PI/180;
                 double angle=(pose[p+2]+pose[p+5])*rad;
@@ -275,6 +355,12 @@ namespace ShadowDance.RigRuntime {
                 int parent=rig.bones[j].parent;
                 world[j]=parent<0 ? m : world[parent].Child(m);
             }
+        }
+${physicsSource}
+        void Evaluate() {
+            if (springs!=null) for (int i=0;i<springs.Length;i++) springs[i].Advance(this,i);
+            Kinematics(Time);
+            if (springs!=null) foreach (var spring in springs) spring.Apply(this);
             for (int i=0;i<surfaces.Length;i++) { order[i]=i; attachments[i]=rig.slots[i].attachment; }
             foreach (var key in Current.orders) { if (key.time>Time && (float)key.time!=Time) break; Array.Copy(key.slots,order,order.Length); }
             foreach (var key in Current.switches) { if (key.time>Time && (float)key.time!=Time) break; attachments[key.slot]=key.name; }
@@ -288,7 +374,20 @@ namespace ShadowDance.RigRuntime {
                     else SkinMesh(i,art);
                 }
             }
+            if (clipping!=null) clipping.Apply(rig,surfaces,order);
         }
+        void Compose(int j) {
+            int p=j*7, parent=rig.bones[j].parent;
+            double x=(local[p+2]+local[p+5])*Rad, y=(local[p+2]+local[p+6]+90)*Rad;
+            Matrix m=new Matrix {
+                a=Math.Cos(x)*local[p+3], b=Math.Cos(y)*local[p+4],
+                c=Math.Sin(x)*local[p+3], d=Math.Sin(y)*local[p+4],
+                x=local[p], y=local[p+1]
+            };
+            world[j]=parent<0 ? m : world[parent].Child(m);
+        }
+${ikSource}
+${transformSource}
         int FrameAt(int id,int length) {
             Frame key=null;
             if (sequences[id]!=null) foreach (var item in sequences[id].keys) {
@@ -325,6 +424,7 @@ namespace ShadowDance.RigRuntime {
             s.art=id;
             if (s.xy.Length!=a.counts.Length*2) s.xy=new double[a.counts.Length*2];
             for (int i=0;i<4;i++) s.color[i]=a.tint[i]*pose[world.Length*7+slot*4+i];
+            if (rig.hasDark) Array.Copy(pose,world.Length*7+surfaces.Length*4+slot*3,s.dark,0,3);
             var deform=deforms[id];
             Warp from=null,to=null;
             double alpha=0;

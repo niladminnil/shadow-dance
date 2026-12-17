@@ -4,34 +4,60 @@
 
 Schattentanz ist ein kostenloser Open-Source-Editor für 2D-Skelettanimation und eine Alternative für Arbeitsabläufe mit Spine. Du kannst bestehende Projekte übernehmen, Texturen direkt im Editor bearbeiten und wiederkehrende Aufgaben über die Kommandozeile, eine API für den Betrieb ohne Benutzeroberfläche oder MCP automatisieren.
 
-[Portable Windows-Version (x64) herunterladen](https://github.com/niladminnil/shadow-dance/releases/download/v0.7.0/Shadow-Dance-v0.7.0-Windows-x64.zip) · [Versionshinweise zu v0.7.0](https://github.com/niladminnil/shadow-dance/releases/tag/v0.7.0#deutsch)
+[Windows x64 (portabel)](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Windows-x64.zip) · [Bearbeitbare Beispiele](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Examples.zip) · [Prüfsummen](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/SHA256SUMS.txt) · [Versionshinweise](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.4) · [Anleitung auf Chinesisch](../rd/RELEASE-084.md)
 
-## Neu in v0.7.0
+## Portable Windows-Version
+
+1. Lade `Shadow-Dance-v0.8.4-Windows-x64.zip` herunter und entpacke das vollständige Archiv.
+2. Öffne `Shadow Dance.exe` per Doppelklick. Lass die drei WebView2-DLLs im selben Ordner. Die portable Version läuft unter Windows 10 und 11 (x64). Das Desktopfenster benötigt die Microsoft Edge WebView2 Runtime.
+3. Ziehe Dateien ins Fenster oder öffne eine Vorlage über **Datei**. Die Sprache stellst du oben über das Globussymbol 🌐 ein. Die Desktopversion speichert deine Auswahl.
+
+Das Paket enthält auch `animcli.exe`. Für das Rendern ohne Benutzeroberfläche wird ein lokal installiertes Microsoft Edge verwendet.
+
+## Eigene Partikel in v0.8.4 zeichnen
+
+1. Öffne unter **Datei** das Beispiel **Sternenbote · Partikel und Spuren**. Wähle `walk`, drücke **Alt+4** und wähle einen Emitter aus.
+2. Ziehe eine Bilddatei in **Partikelbilder** oder klicke auf **Neu zeichnen**. Male einen kleinen weißen Stern auf transparentem Grund und klicke auf **Textur speichern**. Bei einem Projektbild kannst du **Kopie bearbeiten** wählen.
+3. Wähle **Partikeltextur** oder **Spurtextur**. Bei Partikeln kannst du die **Originalfarben** beibehalten. Klicke auf **Übernehmen**. Prüfe die Vorschau, klicke auf **Emitter speichern** und speichere das Projekt mit **Strg+S**.
+
+![Partikelbilder aus der eigenen Sammlung und dem Projekt](../images/particle-art-084.png)
+
+Der [Bildimport](../rd/PARTICLE-FORMATS-084.md) unterstützt PNG, JPEG, WebP, GIF, BMP, AVIF, ICO, TGA, statisches SVG und das eingebettete Gesamtbild kompatibler 8-Bit-PSD-Dateien. Bei Animationen wird das erste Bild verwendet. Pro Seite sind maximal 2048 Pixel möglich, pro Datei 32 MiB und bei SVG 2 MiB.
+
+Deine Sammlung bleibt auf diesem Gerät. Du kannst Bilder als PNG exportieren, eigene Zeichnungen löschen und mitgelieferte Vorlagen ausblenden. Gespeicherte Projekte behalten ihre Kopien. Einer Vorlage musst du nach dem Löschen eventuell ein neues Bild zuweisen.
+
+![Ein Partikel auf transparenten Ebenen zeichnen](../images/particle-paint-084.png)
+
+Unter **Design** bietet **Atelier** eine senkrechte Werkzeugleiste und gestapelte Bedienfelder. **Aurora** kombiniert schwebende Werkzeuge mit sanften Farbübergängen. Die Auswahl gilt auch für die Malwerkzeuge, die Partikelbearbeitung und die Komposition. Das klassische dunkle Design bleibt verfügbar.
+
+Mit **Alt+1** bis **Alt+5** wechselst du zwischen Rig, Animation, Malen, Effekte und Komposition. Mit **Strg+K** findest du Befehle und Knochen. Ziehe die Titelleiste eines Bedienfelds, um es abzudocken. Ein Doppelklick dockt es wieder an. Die Vorschau lässt sich in einem eigenen Fenster öffnen.
+
+![Atelier mit senkrechter Werkzeugleiste und gestapelten Bedienfeldern](../images/atelier-084.png)
+
+In der Knochendarstellung stehen Ring und Raute sowie Rundkegel zur Wahl. Vorhandene Skins behalten ihre Form. [Python](../rd/PYTHON-084.md) · [Zipzi](../rd/ZIPZI-084.md)
+
+![Ring & kite / Round cone](../images/bones-084.png)
+
+## Von der Grafik zur Animation
 
 Öffne im Menü „Datei“ das Beispiel **Sternenbote · Partikel und Spuren**. Ziehe den Abspielkopf in `walk` auf etwa 0,48 Sekunden. An den Füßen sprühen Funken und auf der Antenne leuchtet ein Stern. Wechsle zu `wave`, um Blütenblätter zu sehen.
-
-![Sternenbote mit spitz zulaufenden Knochen und sichtbaren Drehpunkten. Der ausgewählte Knochen ist goldfarben](../images/bones-070.png)
 
 - Die Knochen laufen von einer runden Basis zur Spitze hin schmal zu. Ein dunkler Punkt markiert den Drehpunkt, der ausgewählte Knochen erscheint in Gold. Unter **Knochendarstellung** kannst du Dicke und Deckkraft ändern. Mit Strg+Klick wechselst du zwischen überlappenden Knochen.
 - In der **Posenbibliothek** speicherst du die Pose des ganzen Skeletts, eines Zweigs oder eines einzelnen Knochens. Spiegle die Pose oder mische sie mit einer anderen Animation, bevor du die Schlüsselbilder setzt.
 - Binde einen Emitter an einen Knochen oder platziere ihn im Weltkoordinatensystem. Für Funken bei jedem Schritt setzt du die kontinuierliche Emissionsrate auf null und löst einen Partikelschub mit dem Ereignis `step` aus.
-
-## Export für Spiele
-
-Mit dem **Echtzeit-Skelett für Unity und Godot 4** kannst du im Spiel Skins wechseln, Animationen überblenden, Ereignisse empfangen und Knochen steuern. Das Paket enthält Skelettdaten und Mesh-Gewichte. IK und Physik werden beim Export abgetastet. Bei Änderungen an Knochen im Spiel werden sie nicht neu berechnet.
-
-Das **Spielpaket** enthält vorgerenderte Einzelbilder samt Partikeln und Spuren. Einzelne Knochen lassen sich darin nicht mehr bewegen. Echtzeit-Skelette enthalten keine Partikeleffekte.
-
-Alle 66 Regressionstests bestanden. Godot 4.5.1 hat 180 vorgerenderte Frames wiedergegeben. Alle 11.692.800 geprüften Pixel lagen innerhalb der Toleranz. Der C#-Code für Unity bestand den Offline-Vergleich mit 1.290 Posen und ließ sich mit zwei Sätzen von UnityEngine-Assemblys kompilieren. **Import, Shader und Darstellung im Unity Editor sind noch ungeprüft.** Die jeweiligen ZIP-Dateien enthalten `Verify-Unity.ps1` für Einzelbilder und `Verify-UnityRig.ps1` für Echtzeit-Skelette.
-
-![Vorschau der Animation des Papierkuriers im Editor mit sichtbaren Knochen, Slots und Zeitleiste](../ui.png)
-
-## Von der Grafik zur Animation
-
+- **Bindung und Malen.** Prüfe automatisch ermittelte Knochenachsen, Konturen und Mesh-Gewichte einer mehrschichtigen PSD-Datei. Kombiniere Skins und bearbeite den aktiven Ausschnitt mit Ebenen, Masken und Alphasperre direkt an der Figur.
+- **Bewegung.** Übertrage Animationen auf andere Figuren und reduziere die Zahl der Schlüsselbilder. Probiere unter **Bewegungsfolge** den Befehl `nod, wave, pause 0.5s, bow` aus. Die erzeugten Schlüsselbilder sind bearbeitbar. Der Befehlssatz umfasst ausgewählte englische und chinesische Ausdrücke. Videotracking und die Phonemanalyse englischer Sprachaufnahmen erfordern zusätzliche lokale Werkzeuge. Phonemzeiten lassen sich auch importieren.
+- **Effekte.** Ziehe Ursprung, Richtung und Streuwinkel des Emitters auf der Zeichenfläche. Animiere Emissionsrate und Spurbreite. Steuere die Partikel mit Lebenszeitkurven, Farbverläufen, Rauschen und Bodenkollisionen. Bearbeite zum Schluss die Kameraeinstellungen und den Ton im Mixer.
 - **Rigging und Schlüsselbilder.** Bearbeite Knochen, Slots, Skins, Meshes, Gewichte, inverse Kinematik (IK) und Schlüsselbilder. Die Zeitleiste zeigt Sekunden oder Frames an. Die Wiedergabegeschwindigkeit lässt sich unabhängig davon einstellen.
 - **Direkt auf Bildsegmenten malen.** Fixiere das gewünschte Bildsegment und male darauf mit druckempfindlichen Pinseln, Radierer, Pipette und Farbpalette. Du kannst gesampelte Photoshop-Pinselspitzen (`.abr`) und Farbfelder (`.aco`) importieren und die Ansicht des Bildsegments zum Zeichnen drehen.
 - **Vorschau und Export.** Exportiere transparente PNGs, PNG-Sequenzen, GIFs, Sprite-Sheets oder PSD-Dateien mit Ebenen und Daten für den Skin-Austausch. Aus demselben Projekt kannst du auch Spine- und SCML-Dateien oder Animationspakete für Don't Starve Together erzeugen.
 - **Mit Vorlagen einsteigen.** Unter **Datei** findest du den **Papierkurier** mit Leerlauf-, Geh- und Winkanimationen und die **Gezeitenlaterne** mit Schwebe-, Schwimm- und Leuchtanimationen. Bei beiden Vorlagen kannst du Knochen, Texturatlanten, Animationen und die Quelldateien für ihre Erzeugung bearbeiten. [Lizenz der Vorlagen](../../samples/LICENSE.md)
+
+## Export für Spiele
+
+**Echtzeit-Rigs für Unity und Godot 4** unterstützen Skinwechsel, Mesh-Gewichte, überblendete Clips, Ereignisse sowie Partikel und Spuren. Unterstützte IK-, Transformations- und Federberechnungen laufen im Spiel. Einige Kombinationen verwenden vorberechnete Werte. Prüfe vor der Integration `shadow-dance.runtime.json`.
+
+Komplexe Materialien werden angenähert, Bodenkollisionen entfallen. Für eine möglichst genaue Wiedergabe eignen sich vorgerenderte Einzelbilder oder interaktives HTML. Die Bildausgabe wurde mit Godot 4.5.1 getestet. Für Unity liefen C#-Tests offline. **Import, Shader-Kompilierung und Darstellung im Unity-Editor sind noch ungeprüft.** Verwende `Verify-Unity.ps1` für Einzelbilder und `Verify-UnityRig.ps1` für Echtzeit-Rigs.
 
 ## Import und Konvertierung
 
@@ -39,7 +65,7 @@ Schattentanz konvertiert sowohl Animationspakete für Don't Starve Together als 
 
 | Format | Unterstützte Funktionen |
 | --- | --- |
-| Spine | Import von JSON und unterstützten `.skel`-Dateien für Spine 3.8–4.3 mit Atlas und Texturen. Export als JSON für 3.8.75, 4.2.0 oder 4.3.0 mit Atlas und Texturen. Kein `.skel`-Export und keine direkte Bearbeitung von `.spine`-Dateien. |
+| Spine | Import von JSON und unterstützten `.skel`-Daten aus Spine 3.8–4.3 mit Atlas und Texturen. Export als JSON für 3.8.75, 4.2.0 oder 4.3.0 sowie als binäre [SKEL](../rd/SKEL.md)-Pakete für unterstützte Funktionen von 4.2 und 4.3. Die direkte Bearbeitung von `.spine` ist nicht möglich. |
 | Spriter / DragonBones | Import und Export von Spriter-SCML und DragonBones-JSON. SCML unterstützt Character Maps und das Umwandeln von Meshes in vorgerenderte Sprites. |
 | Live2D Cubism | Import und Export von Parameterdaten in `motion3.json` und `exp3.json`. Für die Modellvorschau und das Rendern von Einzelbildern benötigst du die Modelldateien und eine separat bereitgestellte kompatible Version von Cubism Core for Web. |
 | Don't Starve Together | Importiere Animations-ZIPs oder unverschlüsselte DYN-Dateien direkt oder füge `anim.bin`, `build.bin` und `.tex` schrittweise hinzu. Du kannst vorhandene Animationen und Grafiken bearbeiten, zwischen verfügbaren Builds wechseln und ein Spielanimations-ZIP mit `anim.bin`, `build.bin` und `atlas-*.tex` erstellen. |
@@ -49,14 +75,6 @@ Schattentanz konvertiert sowohl Animationspakete für Don't Starve Together als 
 Das native Projektformat `.ossa.json` kann Animationen und Texturen gemeinsam speichern. Welche Details bei der Umwandlung erhalten bleiben, hängt von der Formatversion und den konvertierbaren Objekttypen ab. [Formate und Koordinatenkonventionen (Chinesisch)](../FORMATS.md)
 
 Mit Strg+S speicherst du eine einzelne `.ossa.json`-Datei, mit Strg+Alt+S die Änderungen im Projektverzeichnis. Bewahre den Ordner `objects` zusammen mit der Indexdatei `.ossadir.json` auf. Interaktive HTML-Exporte enthalten das Quellprojekt und die Texturen.
-
-## Portable Windows-Version
-
-1. Lade `Shadow-Dance-v0.7.0-Windows-x64.zip` herunter und entpacke das vollständige Archiv.
-2. Öffne `Shadow Dance.exe` per Doppelklick. Lass die drei WebView2-DLLs im selben Ordner. Die portable Version läuft unter Windows 10 und 11 (x64). Das Desktopfenster benötigt die Microsoft Edge WebView2 Runtime.
-3. Ziehe Dateien ins Fenster oder öffne eine Vorlage über **Datei**. Die Sprache stellst du oben über das Globussymbol 🌐 ein. Die Desktopversion speichert deine Auswahl.
-
-Das Paket enthält auch `animcli.exe`. Für das Rendern ohne Benutzeroberfläche wird ein lokal installiertes Microsoft Edge verwendet.
 
 ## Oberflächensprachen
 

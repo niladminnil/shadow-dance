@@ -38,6 +38,14 @@ const wire = {
   } },
 }
 const doc = normalizeDoc(structuredClone(wire))
+const sound = normalizeDoc({ bones:[{name:'root'}], events:{voice:{audio:'voice.wav',volume:.3,balance:-.2}},
+  animations:{talk:{events:[{name:'voice'},{name:'voice',time:.5,volume:0,balance:0}]}} })
+for(const version of ['4.2.0','4.3.13']) {
+  const keys = serializeDoc(sound,{version,strict:true}).animations.talk.events
+  assert.deepEqual(keys.map(k=>[k.volume,k.balance]),[[.3,-.2],[0,0]])
+}
+assert.equal(serializeDoc(sound,{version:'4.1.0'}).animations.talk.events[0].balance,undefined)
+assert.equal(sound.animations.talk.events[0].balance,undefined)
 assert.equal(animationDuration({ duration: 3, studioInputs: { speed: [{ time: 4 }] } }), 4)
 assert.equal(animationDuration({ duration: 3 }), 3)
 assert.deepEqual(doc.animations.walk.deform.default.slot.box[0].curve, [.125,.3,.875,.7])

@@ -1,9 +1,9 @@
 import { curveOf, clamp, formatColor, parseColor, lerp } from '../core/math.js'
 import { sampleMulti } from '../core/skeleton.js'
+import { editorPalette } from './theme-palette.js'
 
 const time=k=>k.time || 0
 const colorProps={color:'rgba',rgba:'rgba',rgb:'rgb',twoColor:'rgba',rgba2:'rgba',rgb2:'rgb'}
-const palette=['#8bd5ff','#ffb180','#b9ef91','#e9a6fc','#f5d96b','#82e9ce','#ffa6be']
 export const keyRef=(row,key)=>({group:row.kind,name:row.name,track:row.track,time:time(key),
   ...(row.skinName!=null ? {skinName:row.skinName}:{})})
 export const sameKey=(a,b)=>a.group===b.group && a.name===b.name && a.track===b.track && a.skinName===b.skinName && Math.abs(a.time-b.time)<1e-5
@@ -39,7 +39,7 @@ function properties(row) {
   return []
 }
 
-export function curveChannels(rows) {
+export function curveChannels(rows,palette=editorPalette().timeline.channels) {
   const list=[]
   for (const row of rows) {
     if (!row.keys?.length) continue
@@ -78,7 +78,7 @@ export function curveSamples(tr) {
   })
 }
 
-export function plotCurve(tl,g,area,channels) {
+export function plotCurve(tl,g,area,channels,colors=editorPalette().timeline) {
   const s=tl.state, chosen=channels.find(t=>t.id===tl.activeChannel) || channels[0]
   const len=Math.max(1,Math.floor((tl.h-67)/21))
   const first=clamp(tl.channelScroll || 0,0,Math.max(0,channels.length-len))
@@ -86,18 +86,18 @@ export function plotCurve(tl,g,area,channels) {
   const list=channels.slice(first,first+len)
   const graph=tl.graph={list,channels,area,chosen,handles:[],dots:[],first,len}
   g.save()
-  g.fillStyle='#1b2231'
+  g.fillStyle=colors.sidebar
   g.fillRect(0,22,area.x,tl.h)
   g.font='11px "Segoe UI", sans-serif'
-  g.fillStyle='#d3c5ff'
+  g.fillStyle=colors.emphasis
   g.fillText(chosen?.row.name || '—',10,40,area.x-20)
-  g.fillStyle='#99a8c0'
+  g.fillStyle=colors.muted
   g.fillText(channels.length>len?'↕  '+(first+1)+' – '+(first+list.length)+' / '+channels.length:'',10,55)
   list.forEach((tr,i)=>{
     const y=61+i*21
-    if (chosen===tr){g.fillStyle='#343052';g.fillRect(0,y,area.x,20)}
+    if (chosen===tr){g.fillStyle=colors.curveSelection;g.fillRect(0,y,area.x,20)}
     g.fillStyle=tr.color;g.fillRect(10,y+6,8,8)
-    g.fillStyle='#edf0f8';g.fillText(tr.row.name===chosen.row.name ? tr.label : tr.row.name+' · '+tr.label,26,y+14,area.x-35)
+    g.fillStyle=colors.strong;g.fillText(tr.row.name===chosen.row.name ? tr.label : tr.row.name+' · '+tr.label,26,y+14,area.x-35)
   })
   if (!chosen || area.h<1 || area.w<1) {g.restore();return}
   const tr=chosen
@@ -116,8 +116,8 @@ export function plotCurve(tl,g,area,channels) {
   g.beginPath();g.rect(area.x-5,23,area.w+5,tl.h-23);g.clip()
   for (let i=0;i<=4;i++) {
     const v=lerp(graph.min,graph.max,i/4),y=toY(v)
-    g.fillStyle='#ffffff15';g.fillRect(area.x,y,area.w,1)
-    g.fillStyle='#99a8c0';g.fillText(String(+v.toFixed(3)),area.x+7,y-3)
+    g.fillStyle=colors.curveGrid;g.fillRect(area.x,y,area.w,1)
+    g.fillStyle=colors.muted;g.fillText(String(+v.toFixed(3)),area.x+7,y-3)
   }
   g.strokeStyle=tr.color;g.lineWidth=1.6;g.beginPath()
   for(let x=area.x;x<=tl.w;x+=2) {
@@ -135,15 +135,22 @@ export function plotCurve(tl,g,area,channels) {
       for (const which of [0,2]) {
         const start=which?next:key,hx=tl.t2x(h[which]),hy=toY(h[which+1])
         g.beginPath();g.moveTo(tl.t2x(time(start)),toY(tr.read(start)));g.lineTo(hx,hy)
-        g.strokeStyle='#ffe5b7';g.lineWidth=1;g.stroke()
-        g.fillStyle='#ffd38d';g.fillRect(hx-4,hy-4,8,8)
+        g.strokeStyle=colors.handle;g.lineWidth=1;g.stroke()
+        g.fillStyle=colors.selected;g.fillRect(hx-4,hy-4,8,8)
         graph.handles.push({x:hx,y:hy,tr,key,next,which})
       }
     }
     if(x<area.x-6 || x>tl.w+6)continue
-    g.fillStyle=active?'#ffd38d':tr.color
+    g.fillStyle=active?colors.selected:tr.color
     g.beginPath();g.arc(x,y,active?5:3.5,0,Math.PI*2);g.fill()
-    if (active) g.fillText(String(+tr.read(key).toFixed(4)),x+8,y-5)
+    if (active) {
+      const label=String(+tr.read(key).toFixed(4))
+      if (colors.valueHalo) {
+        // Keep the value legible when the curve rises through the text.
+        g.strokeStyle=colors.surface;g.lineWidth=colors.valueHalo;g.strokeText(label,x+8,y-5)
+      }
+      g.fillText(label,x+8,y-5)
+    }
     graph.dots.push({x,y,tr,key,row:tr.row})
   }
   g.restore()

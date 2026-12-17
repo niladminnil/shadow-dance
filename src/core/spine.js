@@ -354,7 +354,7 @@ function normalizeAnimation(anim, modern, version) {
 }
 
 // ------------------------------------------------------------------ 导出
-export function animationDuration(anim) {
+export function animationDuration(anim, exact = false) {
   const native = anim.dst
   let d = native?.fps > 0 && Array.isArray(native.frames) ? native.frames.length / native.fps : 0
   const bump = (keys) => { if (Array.isArray(keys)) for (const k of keys) d = Math.max(d, k.time || 0) }
@@ -379,7 +379,8 @@ export function animationDuration(anim) {
   if (Number.isFinite(anim.duration)) d = Math.max(d, anim.duration)
   bump(anim.drawOrder)
   bump(anim.events)
-  return Math.round(d * 10000) / 10000
+  // Display time is rounded. Native players must still visit the final sub-frame key.
+  return exact === true ? d : Math.round(d * 10000) / 10000
 }
 
 export { serializeDoc, spineExportReport } from './spine-write.js'

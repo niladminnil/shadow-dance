@@ -1,4 +1,6 @@
 import { el,row,button,field,read,table,nameOf,values,setItem } from './studio-form.js'
+import {mouthPanel} from './phoneme-panel.js'
+import {planMouth,hasMouthAttachment} from '../core/lip-sync.js'
 import { audioAsset } from './studio-events.js'
 import { mix,mixDuration,validTrack,envelope,RATE } from '../core/mixer.js'
 
@@ -91,6 +93,42 @@ export function mixer(ctx) {
       })
     })
   }
+  if (old && s.animName) {
+    const shapes=new Map()
+    for(const slot of s.skel.slots) {
+      const names=new Set(s.doc.skins.flatMap(k=>Object.keys(k.attachments[slot.name]||{})))
+      const active=[...names].filter(name=>hasMouthAttachment(s.skel,slot.name,name))
+      if(active.length>=2) shapes.set(slot.name,active)
+    }
+    if(shapes.size) {
+      el(p,'h4','自动口型')
+      const names=[...shapes.keys()]
+      const slot=field(row(p),'插槽',names.find(n=>/mouth|口|嘴/i.test(n))||names[0],names)
+      const form=el(p,'div')
+      function redraw() {
+        form.replaceChildren()
+        const list=shapes.get(read(slot))
+        const r=row(form)
+        const closed=field(r,'闭口',list[0],list)
+        const open=field(r,'张口',list[1],list)
+        const more=row(form)
+        const half=field(more,'半开','',['',...list])
+        const teeth=field(more,'齿音','',['',...list])
+        const options=mouthPanel(ctx,form,old,list,{closed,open,half,teeth},()=>
+          asset===old.asset&&Object.entries(fields).every(([k,v])=>read(v)===(v.type==='checkbox'?!!old[k]:old[k])))
+        button(row(form),'生成口型切换帧',async()=>{
+          const args=options(),target=read(slot)
+          const current=s.doc.animations[s.animName]?.slots?.[target]?.attachment
+          if(current?.some(k=>(k.time??0)>=old.start && (k.time??0)<=old.start+old.length)
+            && !confirm('替换该插槽在音轨区间内的附件关键帧？')) return
+          const plan=await planMouth(s,{slot:target,track:edit.track,...args,replace:true})
+          change('自动口型',plan.apply,{track:edit.track})
+        })
+      }
+      slot.onchange=redraw
+      redraw()
+    }
+  }
   button(row(tools),'导出立体声 WAV',ctx.exportAudio).disabled=!tracks.length
   const g=ctx.canvas.getContext('2d')
   ctx.customFrame=()=>{
@@ -109,6 +147,7 @@ export function mixer(ctx) {
         g.fillRect(x+u,y+dy*.55-v,1,v*2+1)
       }
       g.fillStyle='white';g.font='14px sans-serif';g.fillText(t.name,x+5,y+16)
+      if(i===edit.track)ctx.paintMouth?.(g,y,dy-5,scale)
     }
     g.fillStyle='#eead67';g.fillRect(10+ctx.time*scale,9,2,h-12)
     g.fillText(ctx.time.toFixed(2)+' s / '+ctx.length.toFixed(2)+' s',16,16)

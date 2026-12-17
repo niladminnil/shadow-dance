@@ -7,7 +7,13 @@ export function particleSprite(shape) {
   const g=canvas.getContext('2d')
   g.translate(48,48)
   g.fillStyle=g.strokeStyle='#fff';g.lineCap='round'
-  if(shape==='glow'||shape==='smoke'){
+  if(shape.startsWith('ribbon-')){
+    const gradient=g.createLinearGradient(0,-48,0,48)
+    const stops=shape==='ribbon-edge'?[0,1,.34,.18,.08,.02,0]
+      :shape==='ribbon-silk'?[0,.8,.94,1,.94,.8,0]:[0,.08,.33,1,.33,.08,0]
+    stops.forEach((alpha,i)=>gradient.addColorStop(i/(stops.length-1),'rgba(255,255,255,'+alpha+')'))
+    g.fillStyle=gradient;g.fillRect(-48,-48,96,96)
+  }else if(shape==='glow'||shape==='smoke'){
     const gradient=g.createRadialGradient(0,0,0,0,0,48)
     const steps=shape==='smoke'?[.7,.65,.48,.25,.07,0]:[1,.82,.32,.14,.04,0]
     steps.forEach((alpha,i)=>gradient.addColorStop(i/(steps.length-1),'rgba(255,255,255,'+alpha+')'))

@@ -4,34 +4,60 @@
 
 Shadow Dance is a free, open-source 2D skeletal animation editor and an alternative to Spine. Open existing projects, paint directly on sprite slices, and automate repetitive work with the CLI, headless API, or MCP.
 
-[Download the Windows x64 portable build](https://github.com/niladminnil/shadow-dance/releases/download/v0.7.0/Shadow-Dance-v0.7.0-Windows-x64.zip) · [Read the v0.7.0 release notes](https://github.com/niladminnil/shadow-dance/releases/tag/v0.7.0#english)
+[Windows x64 portable build](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Windows-x64.zip) · [Editable examples](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Examples.zip) · [Checksums](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/SHA256SUMS.txt) · [Release notes](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.4) · [Guide in Chinese](../rd/RELEASE-084.md)
 
-## What’s new in v0.7.0
+## Windows portable build
+
+1. Download and fully extract `Shadow-Dance-v0.8.4-Windows-x64.zip`.
+2. Double-click `Shadow Dance.exe`. Keep the three WebView2 DLLs beside it. The editor runs on Windows 10 or 11 x64 and requires the Microsoft Edge WebView2 Runtime.
+3. Drag assets into the window or open a template from the File menu. Use the globe button in the top bar to change the interface language. The desktop app remembers your selection.
+
+The archive includes `animcli.exe`. Headless rendering uses the local installation of Microsoft Edge.
+
+## Make a particle in v0.8.4
+
+1. Open **File → Starlight Courier · Particles and trails**, choose `walk` and press **Alt+4**. Select the emitter you want to change.
+2. Open **Particle art**. Drop an image into the library or select **Draw new**. For a quick test, draw a small white star on a transparent canvas and click **Save texture**. You can also select a project image and choose **Edit a copy**.
+3. Select **Particle texture** or **Trail texture**, enable **Keep original colors** for particles if desired, then click **Use artwork**. Preview the animation, click **Save emitter** and press **Ctrl+S** to save the project.
+
+![The particle art library with local drawings and project images](../images/particle-art-084.png)
+
+[Image import](../rd/PARTICLE-FORMATS-084.md) accepts PNG, JPEG, WebP, GIF, BMP, AVIF, ICO, TGA, static SVG and compatible 8-bit PSD composites. Animated files contribute the first frame. The maximum size is 2048 px per side and 32 MiB per file, or 2 MiB for SVG.
+
+Your library stays on this device. You can export a PNG, delete local artwork or hide built-in presets. Saved projects retain their own copies. A preset may need its image reassigned after deletion.
+
+![Painting a new particle on transparent layers](../images/particle-paint-084.png)
+
+Under **Theme**, choose **Atelier** for a vertical tool rail and stacked panels or **Aurora** for floating tools and softly shaded groups. The painting, particle and composition editors follow the theme. Classic dark remains available.
+
+Use **Alt+1** through **Alt+5** for Rig, Animate, Paint, FX and Compose. Press **Ctrl+K** to find a command or bone. Drag a panel title to float it, double-click to dock it, or open the separate preview window.
+
+![Atelier workspace with its vertical tool rail and right-hand panels](../images/atelier-084.png)
+
+Choose Ring & kite or Round cone in Bone appearance. Saved skins keep their original outline. [Python](../rd/PYTHON-084.md) · [Zipzi](../rd/ZIPZI-084.md)
+
+![Ring & kite / Round cone](../images/bones-084.png)
+
+## Animation workflow
 
 Open **Starlight Courier · Particles and trails** from the File menu. Scrub `walk` to about 0.48 seconds to see sparks at the courier’s feet and a glint on the antenna. Switch to `wave` for falling petals.
-
-![Starlight Courier with tapered bones, visible pivots and the selected bone in gold](../images/bones-070.png)
 
 - Tapered bones have a rounded base and a dark pivot. The selected bone turns gold. Adjust thickness and opacity in **Bone appearance**, or Ctrl-click to cycle through overlapping bones.
 - Save a whole pose, a branch, or one bone in the **Pose library**. Mirror the pose or blend it into another animation before writing keyframes.
 - Attach an emitter to a bone or place it in world space. For a burst on every footfall, set the continuous rate to zero and trigger the burst with the `step` event.
-
-## Choose a game export
-
-**Unity or Godot 4 · Runtime rig** lets the game switch skins, blend clips, receive events and adjust bones. The package includes skeletal data and mesh weights. IK and physics are sampled during export. Changing a bone in the game does not rerun those solvers.
-
-**Game playback package** preserves particles and trails in baked frames. Choose it when the final look matters more than moving individual bones in the game. Runtime rigs omit particles.
-
-All 66 regression checks passed. Godot 4.5.1 rendered 180 baked frames. All 11,692,800 sampled pixels were within tolerance. The Unity C# solver passed 1,290 offline pose comparisons, and the player compiled against two sets of UnityEngine assemblies. **Unity Editor import, shaders and rendering remain unverified.** The ZIPs include `Verify-Unity.ps1` for baked frames and `Verify-UnityRig.ps1` for runtime rigs.
-
-![Shadow Dance previewing the Paper Courier animation with bones, slots, and the timeline visible](../ui.png)
-
-## Animation workflow
-
+- **Binding and paint.** Check automatic bone axes, outlines and mesh weights on layered PSD artwork. Combine skins and paint the active slice in character view with layers, masks and alpha lock.
+- **Motion.** Retarget between characters, simplify keys and build an editable sequence with **Direct motion**. Try `nod, wave, pause 0.5s, bow`. The parser uses a limited English and Chinese vocabulary. Video tracking and English speech alignment require optional local tools. You can also import phoneme timings.
+- **Effects.** Drag the emitter’s origin, angle and spread on the canvas. Key the emission rate and trail width, then shape individual particles with life curves, gradients, noise and floor collisions. Use the mixer and camera shots to finish the scene.
 - **Rig and animate.** Edit bones, slots, skins, meshes, weights, IK, and keyframes. View the timeline in seconds or frames and adjust preview playback speed independently.
 - **Paint on individual slices.** Lock a slice and touch it up with the pressure-sensitive brush, eraser, eyedropper, and color palette. Import Photoshop `.abr` sampled brush tips and `.aco` color swatches. Rotate the painting view as needed and reset it when you finish.
 - **Export from one project.** Save transparent PNGs, PNG sequences, GIFs, sprite sheets, or layered PSDs with reskinning data. Export animations to Spine, Spriter SCML, or Don’t Starve Together.
 - **Explore editable examples.** Open Paper Courier or Tide Lantern from the File menu. Both have editable bones, atlases, animations, and the source files used to generate them. [Template license](../../samples/LICENSE.md)
+
+## Choose a game export
+
+**Unity and Godot 4 runtime rigs** support skin changes, mesh weights, clip blending, events and live particles and trails. Supported IK, transform constraints and springs run in the game. Some combinations fall back to sampling. Check `shadow-dance.runtime.json` before integrating a rig.
+
+For exact appearance, choose baked frames or interactive HTML. Native rigs approximate advanced materials and omit floor collisions. Godot 4.5.1 was tested with rendered frames. Unity validation covered offline C# only. **Unity Editor import, shader compilation and rendering still need verification.** Use `Verify-Unity.ps1` for baked frames and `Verify-UnityRig.ps1` for runtime rigs.
 
 ## Import and conversion
 
@@ -39,7 +65,7 @@ Convert Don’t Starve Together animation packages and Spriter SCML projects to 
 
 | Format | Support |
 | --- | --- |
-| Spine | Import JSON and supported `.skel` data from Spine 3.8–4.3 with an atlas and textures. Export JSON for 3.8.75, 4.2.0 or 4.3.0 with an atlas and textures. No `.skel` export or direct `.spine` editing. |
+| Spine | Import JSON and supported `.skel` data from Spine 3.8–4.3 with atlases and textures. Export JSON for 3.8.75, 4.2.0 or 4.3.0, or binary [SKEL](../rd/SKEL.md) packages for supported 4.2 and 4.3 features. Direct `.spine` editing is unavailable. |
 | Spriter / DragonBones | Import and export Spriter SCML and DragonBones JSON. SCML supports character maps and can bake meshes into sprites. |
 | Live2D Cubism | Import and export `motion3.json` and `exp3.json` parameter data. Model preview and baking require the model assets and a compatible Cubism Core for Web supplied separately. |
 | Don’t Starve Together | Import animation ZIPs and unencrypted DYN files. Add `anim.bin`, `build.bin`, and `.tex` files in batches to complete a split package. Edit the available assets and animations, switch between available builds, and compile a game animation ZIP containing `anim.bin`, `build.bin`, and `atlas-*.tex`. |
@@ -49,14 +75,6 @@ Convert Don’t Starve Together animation packages and Spriter SCML projects to 
 Native `.ossa.json` projects can store animations and textures together. Conversion fidelity depends on the format version and which object types the formats share. [Formats and coordinate conventions (Chinese)](../FORMATS.md)
 
 Use Ctrl+S for a single `.ossa.json` file or Ctrl+Alt+S for incremental saves. Keep the `objects` folder with its `.ossadir.json` index. Interactive HTML exports include the source project and textures.
-
-## Windows portable build
-
-1. Download and fully extract `Shadow-Dance-v0.7.0-Windows-x64.zip`.
-2. Double-click `Shadow Dance.exe`. Keep the three WebView2 DLLs beside it. The editor runs on Windows 10 or 11 x64 and requires the Microsoft Edge WebView2 Runtime.
-3. Drag assets into the window or open a template from the File menu. Use the globe button in the top bar to change the interface language. The desktop app remembers your selection.
-
-The archive includes `animcli.exe`. Headless rendering uses the local installation of Microsoft Edge.
 
 ## Interface languages
 

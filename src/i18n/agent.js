@@ -1,4 +1,6 @@
 export const agentMessages = {
+  '动作编排':['Direct motion','モーションを構成','Постановка','Bewegungsfolge'],
+  '部位与轮廓绑骨':['Role and contour rig','部位と輪郭でバインド','Привязка по контуру','Konturbindung'],
   'AI 助手': ['AI Assistant', 'AIアシスタント', 'ИИ-помощник', 'KI-Assistent'],
   '打开 AI 助手': ['Open AI Assistant', 'AIアシスタントを開く', 'Открыть ИИ-помощник', 'KI-Assistenten öffnen'],
   '关闭 AI 助手': ['Close AI Assistant', 'AIアシスタントを閉じる', 'Закрыть ИИ-помощник', 'KI-Assistenten schließen'],

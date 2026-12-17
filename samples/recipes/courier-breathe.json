@@ -1,0 +1,82 @@
+{
+  "format": "shadow-dance-recipe",
+  "version": 1,
+  "name": "Courier breathing cycle",
+  "parameters": {
+    "name": {
+      "type": "string",
+      "default": "breathing"
+    },
+    "rise": {
+      "type": "number",
+      "min": 0.2,
+      "max": 18,
+      "default": 3
+    }
+  },
+  "commands": [
+    {
+      "name": "motion.cycle",
+      "args": {
+        "name": {
+          "$param": "name"
+        },
+        "duration": 2,
+        "channels": [
+          {
+            "bone": "torso",
+            "y": {
+              "$param": "rise"
+            },
+            "angle": 2
+          },
+          {
+            "bone": "head",
+            "angle": -3,
+            "phase": -18
+          },
+          {
+            "bone": "antenna",
+            "angle": 7,
+            "phase": -40
+          },
+          {
+            "bone": "ribbon",
+            "angle": 6,
+            "phase": -75
+          }
+        ]
+      }
+    }
+  ],
+  "checks": [
+    {
+      "anim": {
+        "$param": "name"
+      },
+      "time": 0,
+      "minPixels": 500
+    },
+    {
+      "anim": {
+        "$param": "name"
+      },
+      "time": 0.5,
+      "minPixels": 500
+    },
+    {
+      "anim": {
+        "$param": "name"
+      },
+      "time": 1.5,
+      "minPixels": 500
+    },
+    {
+      "anim": {
+        "$param": "name"
+      },
+      "time": 2,
+      "minPixels": 500
+    }
+  ]
+}

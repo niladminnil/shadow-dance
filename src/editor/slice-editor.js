@@ -3,6 +3,9 @@ import {
   beginStroke, endStroke, undoStroke, redoStroke,
   brushFootprint, stampAt, stampLine, usedBounds,
 } from '../core/sliceedit.js'
+import { paintMessages } from '../i18n/paint.js'
+import { PaintWorkshop } from '../ui/paint-workshop.js'
+import { activatePaint, writable } from '../core/paint-layers.js'
 import { ABR_MAX_FILE_BYTES, parseAbr } from '../core/abr.js'
 import { parseAco, rgbToHex, paletteFromCanvas } from '../core/palette.js'
 import { escapeHtml } from '../core/math.js'
@@ -13,7 +16,7 @@ import { sliceRotationMessages } from '../i18n/slice-rotation.js'
 import { bindBrushFields, bindSliceColorFields, brushField, drawBrushPreview, maxBrushSize, sliceColorFields } from '../ui/slice-controls.js'
 import { sliceControlMessages } from '../i18n/slice-controls.js'
 
-const t = createTranslator({ ...editorMessages, ...sliceControlMessages, ...sliceRotationMessages })
+const t = createTranslator({ ...editorMessages, ...sliceControlMessages, ...sliceRotationMessages,...paintMessages })
 const h = (key, vars) => escapeHtml(t(key, vars))
 
 function sliceError(message) {
@@ -76,18 +79,23 @@ export class SliceEditor {
       return
     }
     if (this.isOpen() && !this.cancel()) return
+    activatePaint(session,t('原始切片'),t('绘画层'))
     this.session = session
     this.last = null
     this.cursor = { ...session.pivot, p: 1, type: 'keyboard' }
     this.rotation = 0
     this.stageSize = null
+    this.secondary=null
     if (this.root && this.renderedLocale !== locale) {
+      this.brushTips=this.brushTips.filter(tip=>!tip.builtIn)
       this.resizeObserver.disconnect()
       this.root.remove()
       this.root = null
     }
     if (!this.root) this.build()
+    if (!this.root.isConnected) document.body.appendChild(this.root)
     this.root.showModal()
+    this.paint.reset()
     this.syncRotationControls()
     this.note('')
     this.renderPalette()
@@ -101,7 +109,11 @@ export class SliceEditor {
   }
 
   close() {
+    this.paint?.closePopup()
+    if(this.paint)this.paint.view=null
     if (this.isOpen()) this.root.close()
+    // Closed editors keep their controls and preferences, but release shared DOM ids.
+    this.root?.remove()
     document.removeEventListener('keydown', this._onKey, true)
     document.removeEventListener('keyup', this._releaseModifiers, true)
     window.removeEventListener('blur', this._releaseModifiers)
@@ -230,6 +242,7 @@ export class SliceEditor {
     this.paletteEl = $('#slice-palette', root)
     this.syncBrushFields = bindBrushFields(root, () => this.brush, () => {
       this.note('')
+      this.paint?.preview()
       this.refreshCursor()
     })
     this.syncColorFields = bindSliceColorFields(root, (color) => this.setColor(color))
@@ -290,6 +303,7 @@ export class SliceEditor {
     }, { passive: false })
     this.resizeObserver = new ResizeObserver(() => this.resizeStage())
     this.resizeObserver.observe(this.stage)
+    this.paint=new PaintWorkshop(this,t)
   }
 
   syncInputs() {
@@ -298,6 +312,7 @@ export class SliceEditor {
     this.syncBrushFields()
     this.updateTipControls()
     this.syncColor()
+    this.paint?.preview()
     this.refreshCursor()
   }
 
@@ -305,6 +320,7 @@ export class SliceEditor {
     const number = $('#slice-size-number', this.root)
     this.brush.size = clamp(Math.round(value), +number.min, +number.max)
     this.syncBrushFields()
+    this.paint?.preview()
     this.refreshCursor()
   }
 
@@ -321,9 +337,14 @@ export class SliceEditor {
   }
 
   setTool(tool) {
-    if (!TOOLS.has(tool) || this.last) return
+    if (!TOOLS.has(tool)&&!Object.values(this.paint.keys).includes(tool) || this.last) return
+    if(tool==='guide'){
+      if(!this.paint.view&&!this.paint.setContext(true))return
+      this.note(t('单击设置角色参考线，双击清除'))
+    }
+    if(this.paint.view&&['gradient','select'].includes(tool))this.paint.setContext(false)
     this.tool = tool
-    if (tool === 'brush' || tool === 'eraser') this.paintTool = tool
+    if (tool !== 'picker' && tool !== 'hand') this.paintTool = tool==='eraser'?'eraser':'brush'
     for (const b of this.root.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === tool))
     this.stage.dataset.tool = tool
     this.syncInputs()
@@ -332,7 +353,7 @@ export class SliceEditor {
   action(act) {
     if (!this.session) return
     if (act === 'cancel') { this.cancel(); return }
-    if (this.last || this.pan) return
+    if (this.last || this.pan || this.paint?.drag) return
     if (act === 'fit') { this.fit(); return }
     if (act === 'actual') { this.setZoom(1); return }
     if (act === 'zoom-out' || act === 'zoom-in') { this.setZoom(this.zoom * (act === 'zoom-in' ? 1.25 : 0.8)); return }
@@ -376,7 +397,7 @@ export class SliceEditor {
     if (act === 'from-slice') {
       const colors = paletteFromCanvas(this.session.canvas, 16)
       this.mergePalette(colors)
-      this.note(colors.length ? t("已从切片提取 {count} 个颜色", { count: colors.length }) : t("切片中没有可取样的颜色"))
+      this.note(this.paletteMessage(colors.length))
       return
     }
     if (act === 'apply') {
@@ -387,6 +408,10 @@ export class SliceEditor {
       if (this.onApplied) this.onApplied(res)
       this.close()
     }
+  }
+
+  paletteMessage(count) {
+    return count ? t("已从切片提取 {count} 个颜色", { count }) : t("切片中没有可取样的颜色")
   }
 
   note(text) {
@@ -451,7 +476,7 @@ export class SliceEditor {
   updateTipControls() {
     const paint = this.presets.brush
     $('#slice-tip-select', this.root).value = this.activeTipId || ''
-    $('[data-act="remove-tip"]', this.root).disabled = !paint.tip
+    $('[data-act="remove-tip"]', this.root).disabled = !paint.tip || !!this.brushTips.find(r=>r.tip===paint.tip)?.builtIn
     $('#slice-tip-note', this.root).hidden = !this.brush.tip
     drawBrushPreview($('#slice-tip-preview', this.root), paint.tip)
   }
@@ -585,16 +610,19 @@ export class SliceEditor {
   }
 
   canvasToStage({ x, y }) {
+    if(this.paint?.mirror)x=(this.paint.view||this.session.canvas).width-x
     const rotated = this.rotateDelta(x * this.zoom, y * this.zoom)
     return { x: this.offset.x + rotated.x, y: this.offset.y + rotated.y }
   }
 
   stageToCanvas({ x, y }) {
-    return this.rotateDelta((x - this.offset.x) / this.zoom, (y - this.offset.y) / this.zoom, true)
+    const pos=this.rotateDelta((x - this.offset.x) / this.zoom, (y - this.offset.y) / this.zoom, true)
+    if(this.paint?.mirror)pos.x=(this.paint.view||this.session.canvas).width-pos.x
+    return pos
   }
 
   rotatedBounds(zoom) {
-    const { width, height } = this.session.canvas
+    const { width, height } = this.paint?.view||this.session.canvas
     const right = this.rotateDelta(width * zoom, 0)
     const bottom = this.rotateDelta(0, height * zoom)
     return {
@@ -611,17 +639,17 @@ export class SliceEditor {
 
   updateView() {
     if (!this.session) return
-    const { width, height } = this.session.canvas
+    const { width, height } = this.paint?.view||this.session.canvas
     const dw = width * this.zoom, dh = height * this.zoom
     const w = this.stage.clientWidth, h = this.stage.clientHeight
     const { minX, maxX, minY, maxY } = this.rotatedBounds(this.zoom)
     const insetX = Math.min(36, maxX - minX, w / 2), insetY = Math.min(36, maxY - minY, h / 2)
     this.offset.x = clamp(this.offset.x, insetX - maxX, w - insetX - minX)
     this.offset.y = clamp(this.offset.y, insetY - maxY, h - insetY - minY)
-    this.board.style.transform = `translate(${this.offset.x}px, ${this.offset.y}px) rotate(${this.rotation}deg)`
+    this.board.style.transform = `translate(${this.offset.x}px, ${this.offset.y}px) rotate(${this.rotation}deg)`+(this.paint?.mirror?' translateX('+dw+'px) scaleX(-1)':'')
     this.display.style.width = `${dw}px`
     this.display.style.height = `${dh}px`
-    this.gridEl.hidden = !this.showGrid || this.zoom < 6
+    this.gridEl.hidden = !!this.paint.view || !this.showGrid || this.zoom < 6
     this.stage.classList.toggle('show-pixels', this.zoom >= 4)
     this.gridEl.style.backgroundSize = `${this.zoom}px ${this.zoom}px`
     const percent = `${Math.round(this.zoom * 100)}%`
@@ -632,11 +660,16 @@ export class SliceEditor {
 
   render() {
     if (!this.session || !this.display) return
-    const sw = this.session.canvas.width, sh = this.session.canvas.height
+    const {width:sw,height:sh}=this.paint.view||this.session.canvas
     if (this.display.width !== sw) this.display.width = sw
     if (this.display.height !== sh) this.display.height = sh
     const c = this.display.getContext('2d')
     c.clearRect(0, 0, sw, sh)
+    if(this.paint.view){
+      this.paint.view.draw(c)
+      this.updateView()
+      return
+    }
     c.drawImage(this.session.canvas, 0, 0)
     const o = this.session.original
     const displayUnit = 1 / this.zoom
@@ -658,6 +691,7 @@ export class SliceEditor {
     c.lineWidth = 1 * displayUnit
     c.stroke()
     c.restore()
+    this.paint.overlays(c)
     this.updateView()
   }
 
@@ -679,7 +713,8 @@ export class SliceEditor {
   refreshCursor() {
     if (!this.session || !this.cursorEl) return
     const point = this.cursor
-    const visible = point && this.tool !== 'hand' && !this.spaceHeld && !this.pan &&
+    const mapped=point&&this.paint?.view?this.paint.view.toView(point):point
+    const visible = mapped && this.tool !== 'hand' && !this.spaceHeld && !this.pan &&
       (point.type !== 'keyboard' || document.activeElement === this.display)
     this.cursorEl.hidden = !visible
     const coordinate = $('#slice-coordinate', this.root)
@@ -689,9 +724,12 @@ export class SliceEditor {
     coordinate.textContent = `X ${Math.floor(point.x - x)}  ·  Y ${Math.floor(point.y - y)}${pressure}`
     const isPicker = this.tool === 'picker' || this.pickHeld
     const brush = this.strokeBrush || this.brush
-    const { width, height } = brushFootprint(brush, this.last ? point.p : 1)
+    const radius=brushFootprint(brush, this.last ? point.p : 1)
+    const factor=this.paint.view?.factor||1
+    const width=radius.width*factor,height=radius.height*factor*(brush.tiltScale||1)
     Object.assign(this.cursorEl.style, {
-      left: `${point.x * this.zoom}px`, top: `${point.y * this.zoom}px`,
+      left: `${mapped.x * this.zoom}px`, top: `${mapped.y * this.zoom}px`,
+      rotate: (brush.tiltAngle||0)+'rad',
       width: `${isPicker ? 14 : Math.max(4, width * this.zoom)}px`,
       height: `${isPicker ? 14 : Math.max(4, height * this.zoom)}px`,
     })
@@ -706,11 +744,11 @@ export class SliceEditor {
   }
 
   point(e) {
-    return {
-      ...this.stageToCanvas(this.stagePoint(e)),
-      p: e.pointerType === 'pen' ? e.pressure : 1,
-      type: e.pointerType,
-    }
+    const stage=this.stagePoint(e),pos=this.stageToCanvas(stage)
+    const hit=this.paint.view?this.paint.view.hit(pos):pos
+    if(!hit&&this.tool!=='guide')return null
+    return {...(hit||pos),stage,p:e.pointerType==='pen'?e.pressure:1,type:e.pointerType,
+      tiltX:e.tiltX||0,tiltY:e.tiltY||0}
   }
 
   pointerDown(e) {
@@ -721,12 +759,13 @@ export class SliceEditor {
     e.preventDefault()
     this.display.focus({ preventScroll: true })
     const pt = this.point(e)
+    if (!pan && !pt)return
     if (!pan && (this.tool === 'picker' || e.altKey)) {
       this.cursor = pt
       this.pickColor(pt)
       return
     }
-    e.target.setPointerCapture(e.pointerId)
+    if(e.isTrusted)e.target.setPointerCapture(e.pointerId)
     this.pointerId = e.pointerId
     if (pan) {
       this.pan = this.stagePoint(e)
@@ -734,6 +773,7 @@ export class SliceEditor {
       this.refreshCursor()
       return
     }
+    if(!penEraser&&this.paint.beginDrag(pt))return
     this.startStroke(pt, penEraser ? this.presets.eraser : this.brush)
   }
 
@@ -753,11 +793,13 @@ export class SliceEditor {
       }
       return
     }
+    if(this.paint.drag){this.paint.dragTo(this.point(e));return}
     if (!this.last) return
     const events = e.getCoalescedEvents?.()
     const points = (events?.length ? events : [e]).map((ev) => this.point(ev))
-    const origin = { ...this.session.original }
+    const origin = { ...this.session.original, canvasWidth:this.session.canvas.width }
     for (const point of points) {
+      if(!point){this.skipSegment=true;continue}
       const x = point.x + this.session.original.x - origin.x
       const y = point.y + this.session.original.y - origin.y
       this.moveStroke({ ...point, x, y })
@@ -768,6 +810,7 @@ export class SliceEditor {
   pointerUp(e) {
     if (!this.session || e.pointerId !== this.pointerId) return
     this.pointerId = null
+    if(this.paint.drag){this.paint.endDrag();return}
     if (this.pan) {
       this.pan = null
       this.stage.classList.remove('panning')
@@ -790,26 +833,66 @@ export class SliceEditor {
   }
 
   startStroke(point, brush, keyboard = false) {
+    if(!writable(this.session)||brush.eraser&&this.session.layers[this.session.active].alphaLock&&!this.session.editMask){
+      this.note(t('请先显示图层或解除锁定'))
+      return false
+    }
     if (brush.opacity === 0 || brush.flow === 0) { this.note(t('不透明度或流量为零。')); return false }
     this.strokeBrush = { ...brush }
+    if(!brush.eraser&&['smudge','blend','blur'].includes(this.tool))this.strokeBrush.effect=this.tool
+    this.smoothing=keyboard?0:this.paint.q('#paint-steady').valueAsNumber/100
+    this.symmetry=this.paint.q('#paint-mirror').checked
+    this.tilt=this.paint.q('#paint-tilt').checked
+    this.pendingPoint=null
+    this.skipSegment=false
     this.keyboardStroke = keyboard
-    beginStroke(this.session)
-    const origin = { ...this.session.original }
-    stampAt(this.session, point.x, point.y, point.p, this.strokeBrush)
+    beginStroke(this.session,true)
+    const origin = { ...this.session.original, canvasWidth:this.session.canvas.width }
+    this.paintAt(point,null)
     this.cursor = this.last = this.rebasePoint(point, origin)
     this.updateButtons()
     this.requestRender()
   }
 
-  moveStroke(point) {
-    const origin = { ...this.session.original }
-    stampLine(this.session, this.last.x, this.last.y, point.x, point.y, this.last.p, point.p, this.strokeBrush)
+  paintAt(point,last){
+    const s=this.session,b=this.strokeBrush
+    if(!last)b.previous=null
+    if(this.tilt&&point.type==='pen'&&!b.tip){
+      b.tiltScale=1-.72*Math.min(1,Math.hypot(point.tiltX||0,point.tiltY||0)/75)
+      b.tiltAngle=Math.atan2(point.tiltY||0,point.tiltX||0)-this.rotation*Math.PI/180
+    }
+    const origin={...s.original}
+    const dab=(a,z)=>a?stampLine(s,a.x,a.y,z.x,z.y,a.p,z.p,b):stampAt(s,z.x,z.y,z.p,b)
+    dab(last,point)
+    if(this.symmetry&&!b.effect){
+      const flip=p=>p&&({...p,x:2*s.pivot.x-p.x-s.original.x+origin.x,y:p.y+s.original.y-origin.y})
+      const next=flip(point),old=s.sampledStroke
+      s.sampledStroke=this.secondary||null
+      if(Math.abs(next.x-point.x-s.original.x+origin.x)>.01)dab(flip(last),next)
+      this.secondary=s.sampledStroke
+      s.sampledStroke=old
+    }
+  }
+  moveStroke(point,finish=false){
+    const origin = { ...this.session.original, canvasWidth:this.session.canvas.width }
+    const raw=point
+    if(this.smoothing&&!finish&&!this.skipSegment&&!this.keyboardStroke){
+      const distance=Math.hypot(point.x-this.last.x,point.y-this.last.y)
+      const k=this.smoothing/(1+distance/50)
+      point={...point}
+      for(const key of ['x','y','p','tiltX','tiltY'])point[key]=(raw[key]||0)*(1-k)+(this.last[key]||0)*k
+    }
+    this.paintAt(point,this.skipSegment?null:this.last)
+    this.skipSegment=false
     this.cursor = this.last = this.rebasePoint(point, origin)
+    this.pendingPoint=point===raw?null:{...raw,x:raw.x+this.session.original.x-origin.x,y:raw.y+this.session.original.y-origin.y}
   }
 
   rebasePoint(point, origin) {
     const x = this.session.original.x - origin.x, y = this.session.original.y - origin.y
-    const shift = this.rotateDelta(x * this.zoom, y * this.zoom)
+    if(this.paint.view)return point&&{...point,x:point.x+x,y:point.y+y}
+    const dx=this.paint.mirror?this.session.canvas.width-origin.canvasWidth-x:x
+    const shift = this.rotateDelta(dx * this.zoom, y * this.zoom)
     this.offset.x -= shift.x
     this.offset.y -= shift.y
     return point && { ...point, x: point.x + x, y: point.y + y }
@@ -818,17 +901,19 @@ export class SliceEditor {
   finishStroke() {
     if (!this.last) return
     const keyboard = this.keyboardStroke
+    if(this.pendingPoint&&!this.skipSegment)this.moveStroke(this.pendingPoint,true)
+    this.secondary=null
     endStroke(this.session)
     this.last = null
     this.strokeBrush = null
     this.keyboardStroke = false
-    this.refreshInfo()
+    this.refreshInfo(true)
     this.render()
     if (keyboard) this.note(t("连画完成"))
   }
 
   restoreStroke(restore) {
-    const origin = { ...this.session.original }
+    const origin = { ...this.session.original, canvasWidth:this.session.canvas.width }
     if (!restore(this.session)) return
     this.cursor = this.rebasePoint(this.cursor, origin)
     this.refreshInfo()
@@ -841,9 +926,11 @@ export class SliceEditor {
     $('[data-act="apply"]', this.root).disabled = !!this.last || !this.session.dirty
   }
 
-  refreshInfo() {
+  refreshInfo(strokeOnly=false) {
     if (!this.session || !this.info) return
-    const used = usedBounds(this.session)
+    // Avoid a GPU readback for strokes whose accumulated bounds remain inside the original.
+    const {used:u,original:o}=this.session
+    const used=u.x>=o.x&&u.y>=o.y&&u.x+u.w<=o.x+o.w&&u.y+u.h<=o.y+o.h?o:usedBounds(this.session)
     const addL = Math.max(0, this.session.original.x - used.x)
     const addT = Math.max(0, this.session.original.y - used.y)
     const addR = Math.max(0, (used.x + used.w) - (this.session.original.x + this.session.original.w))
@@ -854,6 +941,8 @@ export class SliceEditor {
     this.info.textContent = t("原片 {width}×{height} · 应用 {width2}×{height2}", { width: original.w, height: original.h, width2: used.w, height2: used.h }) +
       (addL || addT || addR || addB ? t(" · 外扩 左 {addL} / 上 {addT} / 右 {addR} / 下 {addB}", { addL, addT, addR, addB }) : '')
     this.updateButtons()
+    if(strokeOnly)this.paint.refreshThumbnail()
+    else this.paint.refresh()
   }
 
   onKey(e) {
@@ -863,6 +952,9 @@ export class SliceEditor {
       if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3).toLowerCase()
       else if (e.code === 'BracketLeft') key = '['
       else if (e.code === 'BracketRight') key = ']'
+    }
+    if(this.paint.popup&&key==='escape'){
+      e.preventDefault();e.stopImmediatePropagation();this.paint.closePopup();return
     }
     const command = e.ctrlKey || e.metaKey
     const editingValue = e.target.matches?.('input[type=text], input[type=number], input[type=range], input[type=color], select')
@@ -882,7 +974,14 @@ export class SliceEditor {
       this.refreshCursor()
       return
     }
+    if(command&&key==='d'&&!editingValue){
+      e.preventDefault();e.stopImmediatePropagation();this.paint.action('deselect');return
+    }
     if (command || e.altKey || editingValue) return
+    if(key==='q'){e.preventDefault();this.paint.wheel();return}
+    if(this.paint.keys[key]&&!TOOL_KEYS[key]){
+      e.preventDefault();e.stopImmediatePropagation();this.setTool(this.paint.keys[key]);return
+    }
     if (e.target === this.display && (ARROWS[e.key] || key === 'enter' || key === ' ')) {
       e.preventDefault()
       e.stopImmediatePropagation()
@@ -907,6 +1006,7 @@ export class SliceEditor {
       if (arrow) this.panBy(-arrow[0] * 32, -arrow[1] * 32)
       return
     }
+    if(['select','gradient','guide'].includes(this.tool))return
     const current = this.cursor || this.session.pivot
     const step = e.shiftKey ? 10 : 1
     const { width, height } = this.session.canvas
@@ -945,7 +1045,9 @@ export class SliceEditor {
   }
 
   revealCursor() {
-    const { x: sx, y: sy } = this.canvasToStage(this.cursor)
+    const p=this.paint.view?this.paint.view.toView(this.cursor):this.cursor
+    if(!p)return
+    const { x: sx, y: sy } = this.canvasToStage(p)
     const w = this.stage.clientWidth, h = this.stage.clientHeight
     this.panBy(clamp(sx, 12, Math.max(12, w - 12)) - sx, clamp(sy, 12, Math.max(12, h - 12)) - sy)
   }

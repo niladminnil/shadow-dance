@@ -1,0 +1,108 @@
+import {createRequire} from 'node:module'
+import {spawn} from 'node:child_process'
+import {mkdtemp} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join,resolve} from 'node:path'
+import assert from 'node:assert/strict'
+const {chromium}=createRequire(import.meta.url)(process.env.OSSA_PLAYWRIGHT||'playwright')
+const root=resolve(import.meta.dirname,'..')
+const temp=await mkdtemp(join(tmpdir(),'shadow-mocap-'))
+const server=spawn(process.execPath,['serve.mjs','.','0','--headless','--write-root',temp],
+  {cwd:process.env.OSSA_BROWSER_ROOT||root,windowsHide:true,stdio:['ignore','pipe','inherit']})
+let browser
+try{
+  const url=await new Promise((ok,fail)=>{
+    server.on('exit',code=>fail(new Error('Server exit '+code)))
+    server.stdout.on('data',b=>{const site=/http:\/\/127\.0\.0\.1:\d+\//.exec(b.toString());if(site)ok(site[0])})
+  })
+  browser=await chromium.launch({channel:process.env.OSSA_BROWSER||'msedge',headless:true,args:['--enable-unsafe-swiftshader','--no-proxy-server']})
+  const page=await browser.newPage({viewport:{width:1440,height:940}})
+  const errors=[]
+  page.on('pageerror',e=>{console.error(e.message);errors.push(e.message)})
+  page.setDefaultTimeout(12000)
+  await page.goto(url+'?locale=zh-CN&proj=samples/paper-robot/paper-robot.json')
+  await page.waitForFunction(()=>window.OSSA?.state.doc.bones.length===21)
+  const studio=page.locator('.sd-studio')
+  const snapshot=()=>page.evaluate(()=>JSON.stringify(OSSA.state.doc))
+  const before=await snapshot()
+  const undo=await page.evaluate(()=>OSSA.state.undoStack.length)
+  await page.locator('[data-menu=studio]').click()
+  await page.locator('#ctxmenu').getByText('动作捕捉').click()
+  const picker=studio.locator('input[type=file][accept=".json"]')
+  const button=name=>studio.getByRole('button',{name,exact:true})
+  const save=button('另存为新动作')
+  const name=studio.getByLabel('动作名')
+  const upload=data=>picker.setInputFiles(data)
+  const frames=Array.from({length:31},(_,i)=>{
+    const points=Array(33).fill(null)
+    points[11]=[.65,.3,1];points[13]=[.7+i/250,.45,1];points[15]=[.7,.65,1]
+    return {time:i/30,points}
+  })
+  const source=process.argv[2] || {name:'arm.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({width:640,height:480,frames}))}
+  await upload(source)
+  await studio.locator('.sd-tools .sd-readout').getByText(/帧/).waitFor()
+  assert(!await save.isDisabled())
+  await button('▶').click()
+  await page.waitForFunction(()=>+document.querySelector('.sd-studio input[type=range]').value>0)
+  await button('↺').click()
+  assert.equal(await snapshot(),before)
+  await studio.getByLabel('平滑强度').fill('0.25')
+  assert(await save.isDisabled())
+  await button('更新预览').click()
+  await name.fill('idle')
+  await save.click()
+  assert.match(await studio.getByRole('status').textContent(),/已存在/)
+  assert.equal(await snapshot(),before)
+  await name.fill('Take A')
+  if(process.env.OSSA_TEST_LOG)await page.screenshot({path:join(process.env.OSSA_TEST_LOG,'mocap-preview.png')})
+  await save.click()
+  assert.equal(await page.evaluate(()=>OSSA.state.animName),'Take A')
+  assert.equal(await page.evaluate(()=>OSSA.state.undoStack.length),undo+1)
+  const after=await snapshot()
+  assert(Object.keys(JSON.parse(after).animations['Take A'].bones).length>0)
+  await button('撤销').click()
+  assert.equal(await snapshot(),before)
+  await button('重做').click()
+  assert.equal(await snapshot(),after)
+  await upload({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{}')})
+  await studio.getByRole('status').getByText(/Invalid/).waitFor()
+  assert(await save.isDisabled())
+  assert.equal(await snapshot(),after)
+  const mode=studio.getByLabel('制作方式')
+  await mode.selectOption('transfer')
+  const sourceRig={skeleton:{spine:'3.8.75'},bones:[{name:'root'},{name:'left-upper-arm',parent:'root',length:50}],
+    animations:{raise:{bones:{'left-upper-arm':{rotate:Array.from({length:21},(_,i)=>({time:i/10,angle:i*3}))}},
+      slots:{unknown:{color:[{time:0,color:'ffffffff'}]}}}}}
+  await upload({name:'transfer.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(sourceRig))})
+  await studio.getByRole('status').getByText(/插槽/).waitFor()
+  assert(await save.isDisabled())
+  assert.equal(await snapshot(),after)
+  assert.equal(await studio.getByLabel('left-upper-arm').inputValue(),'near-upper-arm')
+  await studio.getByLabel('允许跳过不兼容轨道').check()
+  await button('更新预览').click()
+  assert.match(await studio.locator('.sd-tools').textContent(),/插槽/)
+  await name.fill('Transfer')
+  await save.click()
+  assert.equal(await page.evaluate(()=>OSSA.state.doc.animations.Transfer.bones['near-upper-arm'].rotate.length),21)
+  const transferred=await snapshot()
+  await mode.selectOption('reduce')
+  await studio.getByLabel('源动作').selectOption('Transfer')
+  await studio.getByLabel('目标骨骼').selectOption('near-upper-arm')
+  await studio.getByLabel('起始秒').fill('0.5')
+  await studio.getByLabel('结束秒').fill('1.5')
+  await name.fill('Trimmed')
+  await button('更新预览').click()
+  assert(!await save.isDisabled())
+  assert.equal(await snapshot(),transferred)
+  await save.click()
+  assert.equal(await page.evaluate(()=>OSSA.state.doc.animations.Trimmed.bones['near-upper-arm'].rotate.length),12)
+  await button('撤销').click()
+  assert.equal(await snapshot(),transferred)
+  await button('撤销').click()
+  assert.equal(await snapshot(),after)
+  assert.deepEqual(errors,[])
+  console.log('Mocap preview, scrub, duplicate protection, apply, undo/redo, bad input, retarget and range reduction passed')
+}finally{
+  await browser?.close()
+  server.kill()
+}

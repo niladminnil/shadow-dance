@@ -1,9 +1,14 @@
+import {nativeEffects} from './unity-godot-fx.js'
+import {contractFile,runtimeClip} from './runtime-contract.js'
 // Unity live rigs store source keyframes, local mesh influences and one copy of each texture.
 import { Skeleton, keyTime, sortedKeys, regionCorners } from './skeleton.js'
 import { cloneDoc } from './spine.js'
 import { parseColor, curveOf } from './math.js'
 import { regionUV } from '../render/renderer.js'
 import { zip } from './zip.js'
+import { configureSprings, physicsSupported } from './rig-springs.js'
+import { springChannels, springResets } from './unity-rig-physics.js'
+import { liveTransform, transformRecord, transformMix, transformTracks } from './rig-transform.js'
 import { motionSource } from './unity-rig-motion.js'
 import { playerSource, shaderSource, verifySource, runnerSource } from './unity-rig-player.js'
 
@@ -31,7 +36,7 @@ function curveKey(k,next,channel,value,end,transform,t=keyTime(k),until=keyTime(
   return result
 }
 
-function channels(sk,anim) {
+function channels(sk,anim,ik,physics,transforms) {
   const tracks=[]
   function add(index,keys,channel,read,transform=x=>x) {
     if (!keys?.length) return
@@ -61,21 +66,34 @@ function channels(sk,anim) {
     const base=sk.bones.length*7+slot.index*4
     for (const [keys,field,count] of [[t.color||t.rgba,'color',4],[t.rgb,'color',3],[t.twoColor||t.rgba2,'light',4],[t.rgb2,'light',3]]) {
       for (let i=0;i<count;i++) add(base+i,keys,i,k=>parseColor(k[field])[colors[i]])
+      if (field==='light') {
+        const darkBase=sk.bones.length*7+sk.slots.length*4+slot.index*3
+        for (let i=0;i<3;i++) add(darkBase+i,keys,count+i,k=>parseColor(k.dark||'000000')[colors[i]])
+      }
     }
     add(base+3,t.alpha,0,k=>k.value??slot.setupColor.a)
   }
+  for (const c of ik) {
+    add(c.channel,anim.ik?.[c.name],0,k=>k.mix??1)
+    add(c.channel+1,anim.ik?.[c.name],1,k=>k.softness??0)
+  }
+  transformTracks(anim,transforms,add)
+  springChannels(anim,physics,add)
   return tracks
 }
 
 function buildArt(slot,name,att,entry,page,texture,flipV,bones) {
   const region=entry.region, mesh=!!att.type && att.type!=='region'
+  const mask=att.type==='clipping'
   const uv=[], points=mesh ? att.uvs : [0,1,0,0,1,0,1,1]
+  const num=mask ? att.vertexCount ?? (!att.bones && att.vertices?.length/2) : points?.length/2
+  if (!Number.isInteger(num) || num<3) throw new Error('Unity 网格或裁剪轮廓顶点不足 '+name)
   const vertices=mesh?att.vertices:regionCorners(att)
   const bind=[], counts=[], joints=[]
-  if (!points?.length || !vertices?.length) throw new Error('Unity 网格数据不完整 '+name)
+  if (!vertices?.length) throw new Error('Unity 网格数据不完整 '+name)
   let cursor=0
-  for (let n=0;n<points.length;n+=2) {
-    let u=points[n],v=points[n+1],x=vertices[n],y=vertices[n+1]
+  for (let n=0;n<num*2;n+=2) {
+    let u=points?.[n],v=points?.[n+1],x=vertices[n],y=vertices[n+1]
     if (region && !mesh && region.originalWidth>0 && region.originalHeight>0) {
       u=(region.offsetX+u*region.width)/region.originalWidth
       v=(region.originalHeight-region.offsetY-region.height+v*region.height)/region.originalHeight
@@ -83,7 +101,7 @@ function buildArt(slot,name,att,entry,page,texture,flipV,bones) {
       y=vertices[3]+(vertices[5]-vertices[3])*u+(vertices[1]-vertices[3])*v
     }
     if (region) [u,v]=regionUV(region,page.width,page.height,u,v)
-    uv.push(u,mesh && flipV ? v : 1-v)
+    if (!mask) uv.push(u,mesh && flipV ? v : 1-v)
     if (mesh && att.bones) {
       const count=att.bones[cursor++]
       if (!Number.isInteger(count) || count<1 || count>att.bones.length-cursor) throw new Error('Unity 权重数量错误 '+name)
@@ -94,11 +112,11 @@ function buildArt(slot,name,att,entry,page,texture,flipV,bones) {
     }
   }
   const packed=mesh && att.bones ? Array.from(vertices) : bind
-  const triangles=mesh?Array.from(att.triangles||[]):[0,1,2,2,3,0]
-  if (!triangles.length || triangles.length%3 || triangles.some(i=>!Number.isInteger(i)||i<0||i>=counts.length)
+  const triangles=mask?[]:mesh?Array.from(att.triangles||[]):[0,1,2,2,3,0]
+  if ((mesh && (att.bones ? cursor!==att.bones.length : vertices.length!==num*2)) || (!mask && !triangles.length) || triangles.length%3 || triangles.some(i=>!Number.isInteger(i)||i<0||i>=counts.length)
       || joints.some(i=>!Number.isInteger(i)||i<0||i>=bones) || joints.length*3!==packed.length
       || !packed.every(Number.isFinite) || !uv.every(Number.isFinite)) throw new Error('Unity 网格索引或顶点错误 '+name)
-  return {name,slot:slot.index,texture,counts,joints,bind:packed,triangles,uv,tint:rgba(parseColor(att.color))}
+  return {name,slot:slot.index,texture,pma:!!(page?.image && page.pma),counts,joints,bind:packed,triangles,uv,tint:rgba(parseColor(att.color))}
 }
 
 // Convert the constrained world transform back into a local matrix. Unaffected
@@ -141,7 +159,11 @@ async function residuals(sk,raw,clip,skin,warnings) {
   }
 }
 
-function makeClip(sk,doc,name,sources,artwork) {
+function ikFlags(k,index) {
+  return {index,time:keyTime(k),bendPositive:k.bendPositive!==false,compress:!!k.compress,stretch:!!k.stretch}
+}
+
+function makeClip(sk,doc,name,sources,artwork,ik=[],physics=[],transforms=[]) {
   const anim=doc.animations[name] || {}
   const switches=[],orders=[],deforms=[],sequences=[]
   for (const slot of sk.slots) {
@@ -167,12 +189,9 @@ function makeClip(sk,doc,name,sources,artwork) {
       curve:curveKey({curve:k.curve},{},0,0,1,x=>x,0,1,!/^4\./.test(doc.skeleton?.spine)),
     }))})
   })
-  const events=sortedKeys(anim.events||[]).map(k=>{
-    const def=doc.events?.[k.name]||{}
-    return {time:keyTime(k),name:k.name,intValue:k.intValue??k.int??def.int??0,floatValue:k.floatValue??k.float??def.float??0,
-      stringValue:k.stringValue??k.string??def.string??'',audio:def.audio||'',volume:k.volume??def.volume??1,balance:k.balance??def.balance??0}
-  })
-  return {name,duration:Math.max(sk.animDuration(name),events.at(-1)?.time||0),tracks:channels(sk,anim),events,orders,deforms,sequences,
+  const {duration,events}=runtimeClip(doc,name)
+  return {name,duration,tracks:channels(sk,anim,ik,physics,transforms),resets:springResets(anim,physics),
+    ikFlags:sortedKeys(ik.flatMap((c,i)=>(anim.ik?.[c.name]||[]).map(k=>ikFlags(k,i)))),events,orders,deforms,sequences,
     switches:sortedKeys(switches),corrections:[]}
 }
 
@@ -209,8 +228,13 @@ export async function exportUnityRig(state) {
     slots:sk.slots.map(s=>({name:s.name,attachment:s.data.attachment||'',blend:s.blend})),
     setup:sk.bones.flatMap(b=>fields.map(k=>b.setup[k])).concat(sk.slots.flatMap(s=>rgba(s.setupColor))),
     art:[],skins:[],clips:[]}
-  if (doc.studio?.shots?.length || doc.studio?.particles?.length) warnings.add('导出角色本体，镜头、场景合成与粒子保留在工程内')
-  if (sk.slots.some(s=>s.dark)) warnings.add('双色染色仅输出亮色')
+  if (doc.studio?.shots?.length) warnings.add('导出角色本体，镜头、场景合成保留在工程内')
+  const hasDark=sk.slots.some(s=>s.data.dark) || sk.animNames.some(n=>Object.values(doc.animations[n].slots||{}).some(t=>t.twoColor||t.rgba2||t.rgb2))
+  if (hasDark) {
+    rig.schema=2
+    rig.hasDark=true
+    rig.setup=rig.setup.concat(sk.slots.flatMap(s=>rgba(parseColor(s.data.dark||'000000')).slice(0,3)))
+  }
   for (const layers of skinLayers) {
     sk.setSkinLayers(layers)
     sk.resetPose(false)
@@ -221,9 +245,24 @@ export async function exportUnityRig(state) {
       for (const name of names) {
         const att=sk.getAttachment(slot.index,name)
         if (!att) continue
-        if (att.type==='clipping') warnings.add('Unity 播放器暂未执行裁剪附件')
+        // One mesh object may be shared by several slots with distinct bindings.
+        const binding=JSON.stringify([sk.attachmentSource.get(att).skin,slot.index,name])
+        if (att.type==='clipping') {
+          if (!seen.has(binding)) {
+            const mask=buildArt(slot,name,att,{},null,-1,false,sk.bones.length)
+            const end=att.end ? sk.slotByName.get(att.end) : null
+            if (att.end && !end) warnings.add('裁剪结束槽不存在，将持续至帧尾 '+att.end)
+            seen.set(binding,rig.art.length)
+            rig.schema=2
+            rig.hasMasks=true
+            rig.art.push({...mask,mask:true,inverse:!!att.inverse,endSlot:end?.index??-1})
+            sources.push(sk.attachmentSource.get(att))
+          }
+          items.push(seen.get(binding))
+          continue
+        }
         if (att.type && !['region','mesh','linkedmesh'].includes(att.type)) continue
-        if (!seen.has(att)) {
+        if (!seen.has(binding)) {
           const seq=att.sequence
           const count=Number.isInteger(seq?.count) && seq.count>0 ? seq.count : 1
           if (count>65520) throw new Error('附件序列超过 ZIP 容量 '+name)
@@ -249,24 +288,57 @@ export async function exportUnityRig(state) {
             rig.art[first].frames=frames
             rig.art[first].setupFrame=seq.setup??0
           }
-          seen.set(att,first)
+          seen.set(binding,first)
         }
-        items.push(seen.get(att))
+        items.push(seen.get(binding))
       }
     }
     rig.skins.push({name:layers.length>1?initialSkin:layers[0],items})
   }
+  if (rig.art.some(a=>a.pma)) rig.schema=2
   rig.textureCount=images.size
   if (images.size>65520) throw new Error('纹理数量超过 ZIP 容量')
   if (!images.size && sk.slots.length) throw new Error('Unity 未找到可渲染的图集或图片，请检查贴图及可见性')
   const constraints=['ik','transform','path','physics','slider']
-  const corrected=constraints.some(k=>doc[k]?.length) || doc.studio?.drivers?.length ||
-    sk.bones.some(b=>b.transform!=='normal') || sk.animNames.some(n=>Object.values(doc.animations[n].bones||{}).some(t=>t.inherit))
+  const complex=doc.studio?.drivers?.length || sk.bones.some(b=>b.transform!=='normal')
+    || sk.animNames.some(n=>Object.values(doc.animations[n].bones||{}).some(t=>t.inherit))
+  // Solve a supported constraint graph as a unit. Mixing sampled corrections
+  // and live solves arbitrarily would double-apply some ancestors.
+  const live=(sk.iks.length || sk.transforms.length || doc.physics?.length) && !complex &&
+    !['path','slider'].some(k=>doc[k]?.length) && sk.transforms.every(liveTransform)
+    && !sk.bones.some(b=>b.skinRequired) && physicsSupported(sk,doc)
+    && sk.iks.every(c=>!c.data.skin && c.target && c.bones.length===c.data.bones?.length
+      && (c.bones.length===1 || c.bones.length===2 && c.bones[1].parent===c.bones[0]))
+  if (live) {
+    rig.schema=2
+    rig.modern=/^4\.3\b/.test(doc.skeleton?.spine)
+    rig.ik=sk.constraints.filter(c=>c.kind==='ik').map((c,i)=>{
+      const channel=rig.setup.length
+      rig.setup.push(c.setup.mix,c.setup.softness)
+      return {name:c.name,root:c.bones[0].index,child:c.bones[1]?.index??-1,target:c.target.index,channel,
+        uniform:c.setup.uniform,volume:c.data.scaleY==='volume',length:c.bones.at(-1).length,setup:ikFlags(c.setup,i)}
+    })
+  }
+  if (live && sk.transforms.length) {
+    // Schema 3 adds interleaved transforms. Older players must reject these data
+    // instead of silently discarding transforms removed from the sampled track.
+    rig.schema=3
+    rig.follows=sk.constraints.filter(c=>c.kind==='transform').map(c=>{
+      const channel=rig.setup.length
+      rig.setup.push(...transformMix(c))
+      return {...transformRecord(c),channel}
+    })
+    let ik=0, follow=0
+    rig.stack=sk.constraints.map(c=>c.kind==='ik' ? ik++ : ~follow++)
+  }
+  if (live) configureSprings(sk,doc,rig)
+  const corrected=!live && (constraints.some(k=>doc[k]?.length) || complex)
+  if (corrected) warnings.add('此约束或驱动组合使用约 60 Hz 局部差量，手动控制不会重算约束')
   const perSkin=doc.path?.length || sk.bones.some(b=>b.skinRequired) || constraints.some(k=>doc[k]?.some(c=>c.skin))
   const raw=corrected ? new Skeleton({...doc,ik:[],transform:[],path:[],physics:[],slider:[]}) : null
   if (raw) raw.rawPose=true
   for (const name of sk.animNames) {
-    const clip=makeClip(sk,doc,name,sources,rig.art)
+    const clip=makeClip(sk,doc,name,sources,rig.art,rig.ik,rig.physics,rig.follows)
     if (raw) {
       for (let i=0;i<(perSkin?skinLayers.length:1);i++) {
         sk.setSkinLayers(skinLayers[i]); raw.setSkinLayers(skinLayers[i])
@@ -275,8 +347,10 @@ export async function exportUnityRig(state) {
     }
     rig.clips.push(clip)
   }
+  rig.fx=nativeEffects(doc,skinLayers,rig.clips,warnings)
   const directory='Assets/Resources/ShadowDanceRig/'
   const files=[
+    contractFile(doc,'unity',live?'live':'sampled',warnings),
     {name:'Assets/ShadowDanceMotion.cs',data:motionSource},
     {name:'Assets/ShadowDanceRig.cs',data:playerSource},
     {name:'Assets/Editor/ShadowDanceRigVerify.cs',data:verifySource},
@@ -295,10 +369,12 @@ export async function exportUnityRig(state) {
 
 function guide(rig,warnings) {
   return [
-    '影舞 · Unity 实时骨骼播放包 0.7',
+    '影舞 · Unity 实时骨骼播放包 0.8',
     '将 Assets 内的文件复制到 Unity 工程的 Assets。创建空物体，添加 ShadowDanceRig 组件，使用正交相机查看。默认每单位 100 像素。每个场景可创建多个实例。',
     '多套角色共用两个运行脚本及着色器。将额外角色的 rig.json 和 tex*.bytes 放到 Resources 下的新子目录，设置组件的 resourceFolder。脚本和同名资源切勿重复覆盖。',
     '动作  '+rig.clips.map(c=>c.name).join(' / '),'皮肤  '+rig.skins.map(s=>s.name).join(' / '),
+    '裁剪范围包含结束插槽。支持可变形的简单凹多边形、反向裁剪和多层蒙版，避免让轮廓在动画中自交。',
+    '支持插槽双色染色，亮色和暗色各自按曲线采样。更新时请同时替换播放器、求值器和着色器，并保留原资源备份。',
     '在 Start 中取得 var actor = GetComponent<ShadowDanceRig>();',
     'actor.Play("'+rig.initialClip+'", true, 0.18);    // 以秒为单位，从当前骨骼姿势与颜色淡入。附件、层级、FFD 从目标动作读取。',
     'actor.SelectSkin("'+rig.initialSkin+'");',
@@ -306,7 +382,10 @@ function guide(rig,warnings) {
     'actor.SetBone("'+rig.bones[0].name+'", 0, 0, 10);    // 局部平移和旋转增量，传入三个零后复原',
     'actor.Seek(0.25);    // 静默定位，不发事件。暂停时可用 actor.Advance(0.016) 手动推进。',
     'actor.motion.GetWorld("'+rig.bones[0].name+'");    // 返回角色内部的世界矩阵，单位为项目像素',
-    '实时计算骨骼层级、曲线、权重和网格变形。约束、动力学和参数驱动在导出时求出相对原动画的局部差量，约每秒 60 个采样点，运行时线性插值。改变骨骼不会重新模拟 IK 或物理。',
+    '实时计算骨骼层级、曲线、权重和网格变形。',
+    ...(rig.ik?.length ? ['运行时实时求解 IK，可用 SetBone 改变目标并观察骨链响应。'] : []),
+    ...(rig.follows?.length ? ['本包为 schema 3，变换约束与 IK 按优先级交错求解。请同时更新播放器和求值器。'] : []),
+    ...(rig.physics?.length ? ['按约束帧率实时模拟物理，跳转时最多回放 600 个步长。切换动作、换装或循环重置模拟。'] : []),
     '解压到独立目录后运行 PowerShell 命令 .\\Verify-UnityRig.ps1 -UnityExe "路径\\Unity.exe"。脚本新建临时项目，保留验收日志及渲染截图。',
     '导出提示',...([...warnings].length?[...warnings]:['无']),
   ].join('\r\n')

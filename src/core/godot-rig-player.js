@@ -1,3 +1,4 @@
+import { solver } from './godot-rig-constraints.js'
 export const player = `extends Skeleton2D
 
 signal fired(mark: Dictionary)
@@ -7,6 +8,9 @@ signal finished(clip_name: String)
 @export var speed := 1.0
 @export var auto_transitions := false
 
+const Effect = preload("effects.gd")
+var effects := []
+var particles_enabled := true
 const Slot = preload("slot.gd")
 const RIG = preload("skeleton.json")
 const TEXTURES = __TEXTURES__
@@ -33,6 +37,8 @@ var _old_time := 0.0
 var _old_loop := true
 var _fade := 0.0
 var _geometry: Array = []
+
+${solver}
 
 func _ready() -> void:
     _nodes.resize(data.bones.size())
@@ -64,6 +70,12 @@ func _ready() -> void:
         item.blend = rec.blend
         _slots.append(item)
         _stack.add_child(item)
+    for f in data.get("fx",[]):
+        var emitter := Effect.new()
+        emitter.configure(f)
+        effects.append(emitter)
+        add_child(emitter)
+        if f.behind: move_child(emitter,_stack.get_index())
     for label in data.hidden:
         _hidden[label] = true
     select_skin(data.initial_skin)
@@ -100,6 +112,7 @@ func slot_vertices(index: int) -> PackedVector2Array:
 func select_skin(label: String) -> bool:
     for i in data.skins.size():
         if data.skins[i].name == label:
+            _spring.clear()
             skin_index = i
             _pose()
             return true
@@ -118,6 +131,7 @@ func play(label: String, looped := true, fade_seconds := 0.0) -> bool:
         _old_time = elapsed
         _old_loop = _loop
         _fade = fade_seconds
+        _spring.clear()
         _clip = i
         _loop = looped
         elapsed = 0
@@ -134,6 +148,7 @@ func seek(seconds: float) -> bool:
         return false
     _revision += 1
     _previous = -1
+    _spring.clear()
     elapsed = clampf(seconds, 0, current.duration)
     _age = elapsed
     playing = current.duration > 0 and (elapsed < current.duration or _loop)
@@ -176,6 +191,7 @@ func advance(dt: float) -> void:
                     return
         else:
             var loops := floori(finish / duration + 1e-10)
+            if loops > 0: _spring.clear()
             elapsed = maxf(0.0, finish - loops * duration)
             _pose()
             if not current.events.is_empty():
@@ -191,7 +207,7 @@ func advance(dt: float) -> void:
         _transition()
 
 # Subtract the animated driver's contribution before adding its live value.
-# IK and spring responses are included in the tracks, not re-solved here.
+# Live constraints run after local edits and before skinning.
 func set_input(label: String, value: float) -> bool:
     for rec in data.inputs:
         if label == rec.name and is_finite(value):
@@ -338,17 +354,24 @@ func _pose() -> void:
         w = clampf(_age / _fade,0,1)
         var duration: float = data.clips[_previous].duration
         old_t = fposmod(_old_time+_age,duration) if _old_loop and duration>0 else minf(_old_time+_age,duration)
+    if data.get("constraints",{}).get("mode","") == "live":
+        _constrain(pose)
+    else:
+        for value in data.order:
+            var i := int(value)
+            var parent_id := int(data.bones[i].parent)
+            var p := world[parent_id] if parent_id >= 0 else Transform2D.IDENTITY
+            var solved := _solved(pose,i,elapsed,p)
+            if w < 1:
+                solved = _blend(_solved(old,i,old_t,p),solved,w)
+            if _offsets.has(i):
+                solved = solved * _offsets[i]
+            world[i] = solved
     for value in data.order:
         var i := int(value)
         var parent_id := int(data.bones[i].parent)
         var p := world[parent_id] if parent_id >= 0 else Transform2D.IDENTITY
-        var solved := _solved(pose,i,elapsed,p)
-        if w < 1:
-            solved = _blend(_solved(old,i,old_t,p),solved,w)
-        if _offsets.has(i):
-            solved = solved * _offsets[i]
-        world[i] = solved
-        _nodes[i].transform = p.affine_inverse() * solved if absf(p.determinant()) > 1e-8 else Transform2D.IDENTITY
+        _nodes[i].transform = p.affine_inverse() * world[i] if absf(p.determinant()) > 1e-8 else Transform2D.IDENTITY
     var order_keys: Array = data.tracks[int(old.order if w < 0.5 else pose.order)]
     var order := PackedInt32Array(order_keys[_key(order_keys,old_t if w < 0.5 else elapsed)][1])
     if draw_order != order:
@@ -357,6 +380,12 @@ func _pose() -> void:
         draw_order = order
         for z in draw_order.size():
             _stack.move_child(_slots[draw_order[z]],z)
+    var budget := 4096
+    for emitter in effects:
+        if particles_enabled:
+            budget -= emitter.sample(current.name,skin_index,elapsed,world,budget)
+        else:
+            emitter.visible=false
     var masks := []
     for z in draw_order.size():
         var index := draw_order[z]

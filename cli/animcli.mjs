@@ -143,6 +143,15 @@ async function main() {
     process.stdout.write(JSON.stringify({ ok: true, result }) + '\n')
     return
   }
+  if (group === 'project' && sub === 'export-skel') {
+    const out = flags.out || _[2]
+    if (typeof out !== 'string' || !/\.(skel|zip)$/i.test(out)) fail('USAGE', 'animcli project export-skel --out <file.skel|file.zip> [--omit-studio] [--dry-run]')
+    const result = await call(conn, /\.zip$/i.test(out)?'project.exportPackage':'export.skel', {
+      version:flags.version==='4.3'?'4.3.13':flags.version==='4.2'||!flags.version?'4.2.0':flags.version,format:'skel',omitStudio:flags['omit-studio']===true,out:path.resolve(out),
+    }, {dryRun:flags['dry-run']===true})
+    process.stdout.write(JSON.stringify({ok:true,result:result.result})+'\n')
+    return
+  }
   if (group === 'project' && sub === 'export-dst') {
     const result = await call(conn, 'project.exportDst', {
       fps: flags.fps != null ? Number(flags.fps) : undefined,
@@ -227,12 +236,24 @@ async function main() {
     process.stdout.write(JSON.stringify({ ok: true, result }) + '\n')
     return
   }
+  if (group === 'plugin' && sub === 'run') {
+    if (!_[2]) fail('USAGE','animcli plugin run <recipe.json> [--args JSON] [--dry-run]')
+    let extension,params
+    try {
+      extension=JSON.parse(fs.readFileSync(_[2],'utf8').replace(/^\uFEFF/,''))
+      params=JSON.parse(flags.args || '{}')
+    } catch(e) { fail('USAGE',e.message) }
+    const result=await call(conn,'workflow.run',{extension,params,expectedHash:flags.hash},{dryRun:flags['dry-run']===true})
+    process.stdout.write(JSON.stringify({ok:true,result})+'\n')
+    return
+  }
   if (group === 'exec') {
     const name = sub || _[1]
-    if (!name) fail('USAGE', 'animcli exec <command> --args JSON')
+    if (!name || (flags.file && flags.args)) fail('USAGE', 'animcli exec <command> [--args JSON | --file args.json]')
     let args = {}
-    if (flags.args) {
-      try { args = JSON.parse(flags.args) } catch { fail('USAGE', '--args must be JSON') }
+    if (flags.args || flags.file) {
+      try { args = JSON.parse(flags.file ? fs.readFileSync(flags.file,'utf8').replace(/^\uFEFF/,'') : flags.args) }
+      catch (e) { fail('USAGE', 'Invalid command JSON · '+e.message) }
     }
     const result = await call(conn, name, args, { dryRun: flags['dry-run'] === true })
     process.stdout.write(JSON.stringify({ ok: true, result }) + '\n')

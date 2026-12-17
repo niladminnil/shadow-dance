@@ -46,12 +46,57 @@ function compare(reference, other, report, label) {
     }
   }
 }
+// The optional SDK stays outside the repository. Compare the final world vertices,
+// including all influences and FFD, independently of the renderer and UVs.
+function surfaceStats() {
+  return {slots:0,orders:0,orderErrors:0,colors:0,maxColor:0,meshes:0,coordinates:0,
+    meshErrors:0,maxVertex:0,worstColor:'',worstVertex:'',worstOrder:''}
+}
+function surface(ref,view,stats,label) {
+  assert.equal(ref.slots.length,view.slots.length)
+  stats.orders++
+  const order=ref.drawOrder.appliedPose
+  if (order.length!==view.drawOrder.length || order.some((slot,i)=>slot.data.index!==view.drawOrder[i])) {
+    stats.orderErrors++
+    stats.worstOrder ||= label
+  }
+  for (let i=0;i<ref.slots.length;i++) {
+    const slot=ref.slots[i], other=view.slots[i], pose=slot.appliedPose
+    assert.equal(slot.data.name,other.name)
+    if (!slot.bone.active) continue
+    stats.slots++
+    for (const [a,b,channels] of [[pose.color,other.color,'rgba'],[pose.darkColor,other.dark,'rgb']]) {
+      for (const k of channels) {
+        const delta=Math.abs((a?.[k]??0)-(b?.[k]??0))
+        assert.ok(Number.isFinite(delta))
+        stats.colors++
+        if (delta>stats.maxColor) {stats.maxColor=delta; stats.worstColor=label+' / '+other.name+' / '+k}
+      }
+    }
+    const mesh=pose.attachment, att=view.currentAttachment(other)
+    const hasMesh=att?.type==='mesh' || att?.type==='linkedmesh'
+    if (!(mesh instanceof core.MeshAttachment) && !hasMesh) continue
+    assert.ok(mesh instanceof core.MeshAttachment && hasMesh,label+' mesh presence '+other.name)
+    const expected=new Float32Array(mesh.worldVerticesLength)
+    mesh.computeWorldVertices(ref,slot,0,expected.length,expected,0,2)
+    const actual=view.computeMeshVertices(other,att,other.deform?.attName===other.attachmentName ? other.deform.data : null)
+    assert.equal(actual.length,expected.length,label+' / '+other.name)
+    stats.meshes++
+    stats.coordinates+=actual.length
+    for (let j=0;j<actual.length;j++) {
+      const delta=Math.abs(expected[j]-actual[j])
+      if (!Number.isFinite(delta)) throw Error('Non-finite vertex '+label)
+      if (delta>0.01) stats.meshErrors++
+      if (delta>stats.maxVertex) {stats.maxVertex=delta; stats.worstVertex=label+' / '+other.name+' / '+j}
+    }
+  }
+}
 function sample(s,clip,time) {
   s.setupPose()
   clip.apply(s,-1,time,false,null,1,core.MixFrom.setup,false,false,false)
   s.updateWorldTransform(core.Physics.none)
 }
-const report={pairs:0,actions:0,exportJson:stats(),exportSkel:stats(),previewJson:stats(),previewSkel:stats(),physics:stats()}
+const report={surfaceJson:surfaceStats(),surfaceSkel:surfaceStats(),pairs:0,actions:0,exportJson:stats(),exportSkel:stats(),previewJson:stats(),previewSkel:stats(),physics:stats()}
 const readJson = json => new core.SkeletonJson(loader).readSkeletonData(json)
 for(const file of examples) {
   const source=JSON.parse(fs.readFileSync(join(dir,file)))
@@ -73,14 +118,16 @@ for(const file of examples) {
       const action=from.findAnimation(clip.name)
       assert.ok(action,clip.name)
       assert.ok(Math.abs(action.duration-clip.duration)<1e-4,clip.name+' duration')
-      for (let i=0;i<=10;i++) {
-        const time=Math.fround(clip.duration*i/10)
+      const samples=process.env.OSSA_STRESS==='1'?60:10
+      for (let i=0;i<=samples;i++) {
+        const time=Math.fround(clip.duration*i/samples)
         sample(expected,clip,time)
         sample(roundtrip,action,time)
         preview.applyAnimationAtTime(clip.name,time,false)
         const label=[file,clip.name,time].join(' / ')
         compare(expected,roundtrip,report['export'+kind],label)
         compare(expected,preview,report['preview'+kind],label)
+        surface(expected,preview,report['surface'+kind],label)
       }
     }
   }
@@ -108,5 +155,11 @@ for(const kind of ['exportJson','exportSkel']) {
 }
 for(const kind of ['previewJson','previewSkel']) {
   assert.ok(report[kind].maxTranslation<.01 && report[kind].maxAxis<.01,kind+' preview divergence')
+}
+for (const key of ['surfaceJson','surfaceSkel']) {
+  const s=report[key]
+  assert.equal(s.orderErrors,0,key+' draw order '+s.worstOrder)
+  assert.ok(s.maxColor<.01,key+' color '+s.worstColor)
+  assert.ok(s.maxVertex<.01,key+' mesh '+s.worstVertex)
 }
 assert.ok(report.physics.maxTranslation<.001 && report.physics.maxAxis<.001,'simple physical controls')

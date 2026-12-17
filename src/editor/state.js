@@ -5,6 +5,8 @@ import { Skeleton, ensureTrack, writeKey, removeKey, sampleMulti } from '../core
 import { decodeMesh, encodeMesh, vertexSetupWorld, worldToBoneLocal } from '../core/mesh.js'
 import { buildAlphaMesh, regionToCanvas } from '../core/automsh.js'
 import { canvasOf, createSliceSession, commitSliceSession, sliceSourceForAttachment } from '../core/sliceedit.js'
+import { quickPaint } from '../core/paint-layers.js'
+import { paintMessages } from '../i18n/paint.js'
 import { Assets, normName } from '../core/assets.js'
 import { lerp, parseColor, formatColor, deepClone, DEG, cosD, sinD } from '../core/math.js'
 import { createTranslator } from '../i18n/index.js'
@@ -74,9 +76,11 @@ export class State {
   isSlotHidden(name) { return this.hiddenSlots.has(name) }
 
   toggleSlotHidden(name) {
-    if (this.hiddenSlots.has(name)) this.hiddenSlots.delete(name)
-    else this.hiddenSlots.add(name)
-    this.dirty = true
+    if (!this.skel.slotByName.has(name)) return
+    this.commit('切换插槽可见性', () => {
+      if (this.hiddenSlots.has(name)) this.hiddenSlots.delete(name)
+      else this.hiddenSlots.add(name)
+    })
     this.emit('hidden')
   }
 
@@ -119,10 +123,12 @@ export class State {
     const prev = keep ? historyEntry(this.doc, this.undoStack.at(-1), {
       label: opts.undoLabel || '导入/打开工程',
       snapshotDir: this.snapshotDir,
+      cam: { ...this.cam }, meshFlipV: this.meshFlipV,
       assets: this.assets || null,
       animName: this.animName,
       time: this.time,
       projectName: this.projectName,
+      hiddenSlots: [...this.hiddenSlots],
       skinLayers: [...this.skel.skinLayers],
       canvasBackground: this.view.canvasBackground,
       sel: { ...this.sel, keys: [] },
@@ -298,6 +304,7 @@ export class State {
       ...(assets ? { assets: this.assets } : {}),
       animName: this.animName,
       time: this.time,
+      hiddenSlots: [...this.hiddenSlots],
       skinLayers: [...this.skel.skinLayers],
       canvasBackground: this.view.canvasBackground,
       sel: { ...this.sel, keys: [] },
@@ -317,21 +324,35 @@ export class State {
 
   /** 一次性提交的修改 */
   commit(label, fn) {
+    // The existing snapshot is the rollback point. Keep only stack references,
+    // including a possibly evicted oldest entry and the previous redo branch.
+    const outer = !this.editDepth
+    const undo = outer && this.undoStack.slice(), redo = outer && this.redoStack.slice()
+    const dirty = this.dirty, revision = this.revision
     this.beginEdit(label)
-    fn()
+    const previous = this.undoStack.at(-1)
+    try {
+      fn()
+    } catch (error) {
+      if (outer) {
+        this.editDepth = 0
+        this.pendingEdit = null
+        this.undoStack = undo
+        this.redoStack = redo
+        this._dirty = dirty
+        this.revision = revision
+        this.restoreHistory(previous, false)
+      } else this.editDepth--
+      throw error
+    }
     this.endEdit()
   }
 
-  undo() {
-    const s = this.undoStack.pop()
-    if (!s) { this.emit('toast', { text: t('没有可撤销的操作'), type: 'err' }); return }
-    this.redoStack.push(historyEntry(this.doc, s, {
-      label: s.label, assets: this.assets, animName: this.animName,
-      ...('snapshotDir' in s ? { snapshotDir: this.snapshotDir } : {}),
-      time: this.time, projectName: this.projectName, skinLayers: [...this.skel.skinLayers], canvasBackground: this.view.canvasBackground,
-      sel: { ...this.sel, keys: [] },
-    }))
+  restoreHistory(s, markDirty = true) {
     this.doc = s.doc
+    if (s.hiddenSlots) this.hiddenSlots = new Set(s.hiddenSlots)
+    if (s.cam) this.cam = { ...s.cam }
+    if ('meshFlipV' in s) this.meshFlipV = s.meshFlipV
     if ('snapshotDir' in s) this.snapshotDir = s.snapshotDir
     if (s.assets) this.assets = s.assets
     if (s.projectName != null) this.projectName = s.projectName
@@ -342,8 +363,21 @@ export class State {
     this.skel = new Skeleton(this.doc)
     this.skel.setSkinLayers(s.skinLayers ?? [s.activeSkin])
     this.applyPose()
-    this.dirty = true
+    if (markDirty) this.dirty = true
     this.emit('doc'); this.emit('assets'); this.emit('rebuild'); this.emit('anim'); this.emit('time')
+  }
+
+  undo() {
+    const s = this.undoStack.pop()
+    if (!s) { this.emit('toast', { text: t('没有可撤销的操作'), type: 'err' }); return }
+    this.redoStack.push(historyEntry(this.doc, s, {
+      label: s.label, assets: this.assets, animName: this.animName,
+      ...('snapshotDir' in s ? { snapshotDir: this.snapshotDir, cam: { ...this.cam }, meshFlipV: this.meshFlipV } : {}),
+      hiddenSlots: [...this.hiddenSlots],
+      time: this.time, projectName: this.projectName, skinLayers: [...this.skel.skinLayers], canvasBackground: this.view.canvasBackground,
+      sel: { ...this.sel, keys: [] },
+    }))
+    this.restoreHistory(s)
     this.emit('toast', { text: t("已撤销：{arg1}", { arg1: t(tEditor(s.label)) }) })
   }
 
@@ -352,23 +386,12 @@ export class State {
     if (!s) { this.emit('toast', { text: t('没有可重做的操作'), type: 'err' }); return }
     this.undoStack.push(historyEntry(this.doc, s, {
       label: s.label, assets: this.assets, animName: this.animName,
-      ...('snapshotDir' in s ? { snapshotDir: this.snapshotDir } : {}),
+      ...('snapshotDir' in s ? { snapshotDir: this.snapshotDir, cam: { ...this.cam }, meshFlipV: this.meshFlipV } : {}),
+      hiddenSlots: [...this.hiddenSlots],
       time: this.time, projectName: this.projectName, skinLayers: [...this.skel.skinLayers], canvasBackground: this.view.canvasBackground,
       sel: { ...this.sel, keys: [] },
     }))
-    this.doc = s.doc
-    if ('snapshotDir' in s) this.snapshotDir = s.snapshotDir
-    if (s.assets) this.assets = s.assets
-    if (s.projectName != null) this.projectName = s.projectName
-    this.animName = s.animName
-    this.time = s.time
-    this.view.canvasBackground = s.canvasBackground ?? null
-    this.sel = { ...this.sel, ...s.sel, keys: [] }
-    this.skel = new Skeleton(this.doc)
-    this.skel.setSkinLayers(s.skinLayers ?? [s.activeSkin])
-    this.applyPose()
-    this.dirty = true
-    this.emit('doc'); this.emit('assets'); this.emit('rebuild'); this.emit('anim'); this.emit('time')
+    this.restoreHistory(s)
     this.emit('toast', { text: t("已重做：{arg1}", { arg1: t(tEditor(s.label)) }) })
   }
 
@@ -713,6 +736,7 @@ export class State {
       }
     }
     this.retargetStudio('slot', oldName, newName)
+    if (this.hiddenSlots.delete(oldName)) this.hiddenSlots.add(newName)
     if (this.sel && this.sel.slot === oldName) this.sel.slot = newName
     this.endEdit()
     this.rebuild()
@@ -745,11 +769,17 @@ export class State {
     const issue=this.linkedSlotDependency(slotNames)
     if (issue) return issue
     this.beginEdit('删除骨骼')
+    for (const sn of slotNames) this.hiddenSlots.delete(sn)
     // 加权网格用「骨骼数组下标」引用骨骼，删骨骼会让后面所有下标前移，必须先记下受影响的顶点
     const orphans = this.collectOrphanVertices(removedIndex)
     this.doc.bones = this.doc.bones.filter((b) => b.name !== name)
     this.doc.slots = this.doc.slots.filter((s) => s.bone !== name)
-    for (const skin of this.doc.skins) for (const sn of slotNames) delete skin.attachments[sn]
+    for (const skin of this.doc.skins) {
+      for (const sn of slotNames) delete skin.attachments[sn]
+      for (const items of Object.values(skin.attachments)) for (const att of Object.values(items)) {
+        if (att.type === 'clipping' && slotNames.includes(att.end)) delete att.end
+      }
+    }
     const boneRefs = (c) => c.target === name || (c.bones || []).includes(name)
     this.doc.ik = (this.doc.ik || []).filter((c) => !boneRefs(c))
     this.doc.transform = (this.doc.transform || []).filter((c) => !boneRefs(c))
@@ -923,6 +953,7 @@ export class State {
     const issue=this.linkedSlotDependency([name])
     if (issue) return issue
     this.beginEdit('删除插槽')
+    this.hiddenSlots.delete(name)
     this.doc.slots = this.doc.slots.filter((s) => s.name !== name)
     for (const skin of this.doc.skins) {
       delete skin.attachments[name]
@@ -1445,6 +1476,10 @@ export class State {
       }
     } catch { return { error: t('无法读取切片像素') } }
 
+    const stack=(source.image||source.page).paint
+    const quick=stack&&quickPaint(stack,canvas,t('快速画笔'))
+    if(stack&&!quick)return {error:createTranslator(paintMessages)('图层容量不足')}
+
     const privateImage = source.image && att.path === source.image.name && att.path.startsWith('paint_') &&
       !this.doc.skins.some((skin) => Object.values(skin.attachments || {}).some((atts) =>
         Object.entries(atts).some(([key, other]) => other !== att &&
@@ -1457,14 +1492,15 @@ export class State {
     }
     const assets = this.assets.clone()
     if (privateImage) assets.removeImage(name)
-    assets.addImage(name, { image: canvas, width: canvas.width, height: canvas.height })
+    const record=assets.addImage(name, { image: canvas, width: canvas.width, height: canvas.height })
+    if(quick)record.paint=quick.paint
     this.beginEdit('画笔', { assets: true })
     this.assets = assets
     att.path = name
     this.skel.clearAttachmentCache()
     this.endEdit()
     this.emit('assets')
-    return { canvas, width: canvas.width, height: canvas.height, att, attName, slotName, doc: this.doc, assets, pixel }
+    return { canvas, quick, width: canvas.width, height: canvas.height, att, attName, slotName, doc: this.doc, assets, pixel }
   }
 
   /** 世界坐标 → 附件图像的像素坐标 */
@@ -1513,7 +1549,7 @@ export class State {
   }
 
   stampPaint(target, x, y, pressure = 1) {
-    const ctx = target.canvas.getContext('2d')
+    const ctx = target.quick?.ctx || target.canvas.getContext('2d')
     const p = Math.max(0.15, Math.min(1, pressure || 0.5))
     const r = Math.max(0.6, (this.brush.size || 26) / 2 * p)
     const c = parseColor(this.brush.color || '#ff6b6b')
@@ -1527,6 +1563,7 @@ export class State {
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.fill()
+    target.quick?.refresh(x,y,r)
   }
 
   clippingOf(slotName) {

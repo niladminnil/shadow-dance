@@ -1,4 +1,5 @@
 // A revision is published last. Older revisions keep their immutable media and action references.
+import { mapPaint, paintForSave } from '../core/paint-layers.js'
 import { imageToBytes, projectHeader, localWrite, localReadBytes, markProjectSaved } from './io.js'
 import { archivePng, originalPng } from '../core/assets.js'
 
@@ -36,6 +37,23 @@ async function matches(path,id) {
   if(json.sha256!==id) throw new Error('已有资源损坏，请恢复备份或另选目录 · '+id)
   return true
 }
+async function workerEncode(bitmap){
+  if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')return null
+  let worker,copy,timer
+  try{
+    worker=new Worker(new URL('./png-worker.js',import.meta.url))
+    copy=await createImageBitmap(bitmap)
+    const result=await new Promise(resolve=>{
+      timer=setTimeout(()=>resolve(null),30000)
+      worker.onerror=e=>{e.preventDefault();resolve(null)}
+      worker.onmessage=e=>resolve(e.data)
+      worker.postMessage(copy,[copy])
+    })
+    return result instanceof ArrayBuffer && result.byteLength ? new Uint8Array(result):null
+  }catch{return null}
+  finally{clearTimeout(timer);worker?.terminate();copy?.close()}
+}
+
 export async function saveSnapshot(state,dir,{progress=()=>{},signal,automatic=false}={}) {
   if(automatic && !/^[-_\p{L}\p{N}]+-[a-f0-9]{12}-[012]\.ossadir\.json$/u.test(automatic)) throw new Error('恢复文件名无效')
   if(state.pendingEdit) throw new Error('请先完成当前编辑')
@@ -45,7 +63,7 @@ export async function saveSnapshot(state,dir,{progress=()=>{},signal,automatic=f
   const revision=state.revision, {animations,...header}=state.doc
   const data=projectHeader(state,header)
   const encodedActions=Object.entries(animations||{}).map(([name,value])=>[name,JSON.stringify(value)])
-  const images=['pages','images'].map(type=>[type,[...state.assets[type].values()].map(v=>({...v}))])
+  const images=['pages','images'].map(type=>[type,[...state.assets[type].values()].map(v=>({...v,...(v.paint?{paint:paintForSave(v.paint)}:{})}))])
   const seen=new Map(), verified=new Map(), stats={written:0,reused:0,bytes:0}
   const check=()=>{
     signal?.throwIfAborted()
@@ -81,7 +99,7 @@ export async function saveSnapshot(state,dir,{progress=()=>{},signal,automatic=f
     }
     return refs
   }
-  for(const [type,records] of images) data.assets[type]=await mapMedia(records,async ({image,...fields})=>{
+  async function encodePixels(image){
     check()
     let refs=null
     if(image) {
@@ -93,12 +111,18 @@ export async function saveSnapshot(state,dir,{progress=()=>{},signal,automatic=f
         progress({...stats})
       }
       else {
-        refs=await put(await imageToBytes(image))
+        // mapMedia limits parallel encoder copies. Mutable paint surfaces are captured
+        // synchronously as before and archived PNGs continue to use their original bytes.
+        const encoded=immutable && image.width*image.height>=1048576 ? await workerEncode(image):null
+        refs=await put(encoded||await imageToBytes(image))
         if(immutable) bitmaps.set(image,refs)
       }
     }
-    return {...fields,image:refs}
-  })
+    return refs
+  }
+  for(const [type,records] of images) data.assets[type]=await mapMedia(records,async ({image,paint,...fields})=>({
+    ...fields,image:await encodePixels(image),...(paint?{paint:await mapPaint(paint,encodePixels)}:{})
+  }))
   const storeJson=v=>put(encoder.encode(JSON.stringify(v)))
   const actions=[]
   for(const [key,text] of encodedActions) actions.push([key,await put(encoder.encode(text))])
@@ -151,14 +175,18 @@ export async function readSnapshot(dir,meta) {
     if(![137,80,78,71,13,10,26,10].every((v,i)=>signature[i]===v)) throw new Error('目录贴图格式无效')
     return archivePng(data.slice(0,data.size,'image/png'),refs)
   }
+  const readPixels=refs=>{
+    validate(refs)
+    const key=refs.join(',')
+    if(!sources.has(key)) sources.set(key,readPng(refs))
+    return sources.get(key)
+  }
   for(const type of ['pages','images']) {
     if(!Array.isArray(meta.assets[type])) throw new Error('目录贴图索引无效')
     assets[type]=await mapMedia(meta.assets[type],async record=>{
       if(!record.image) return {...record,image:null}
-      validate(record.image)
-      const key=record.image.join(',')
-      if(!sources.has(key)) sources.set(key,readPng(record.image))
-      return {...record,image:await sources.get(key)}
+      const {image,paint,...fields}=record
+      return {...fields,image:await readPixels(image),...(paint?{paint:await mapPaint(paint,readPixels)}:{})}
     })
   }
   return {...meta,assets,app:'ossa',doc}

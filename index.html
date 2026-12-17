@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title data-i18n="text">影舞 v0.3 · 2D 骨骼动画编辑器</title>
+<title data-i18n="text">影舞 · 2D 骨骼动画编辑器</title>
 <link rel="icon" href="assets/logo-64.png" />
 <link rel="stylesheet" href="src/app.css" />
 <link rel="stylesheet" href="src/hierarchy-search.css" />
@@ -11,6 +11,16 @@
 <link rel="stylesheet" href="src/slice-editor.css" />
 <link rel="stylesheet" href="src/skin-compose.css" />
 <link rel="stylesheet" href="src/studio.css" />
+<link rel="stylesheet" href="src/bone-skins.css" />
+<link rel="stylesheet" href="src/themes.css" />
+<link rel="stylesheet" href="src/workspaces.css" />
+<link rel="stylesheet" href="src/timeline-chrome.css" />
+<link rel="stylesheet" href="src/desks.css" />
+<link rel="stylesheet" href="src/ui/role-rig.css" />
+<link rel="stylesheet" href="src/ui/studio-fx.css" />
+<link rel="stylesheet" href="src/ui/fx-life.css" />
+<link rel="stylesheet" href="src/ui/particle-art.css" />
+<link rel="stylesheet" href="src/ui/editor-themes.css" />
 </head>
 <body>
 <div id="app">
@@ -23,7 +33,7 @@
     <div data-i18n="title" class="brand" title="影舞 · 2D 骨骼动画编辑器">
       <img class="brand-logo" src="assets/logo-64.png" alt="" />
       <span data-i18n="text" class="brand-mark">影舞</span>
-      <span class="brand-ver">v0.7.0</span>
+      <span class="brand-ver">v0.8.4</span>
     </div>
     <nav data-i18n="aria-label" class="menu" aria-label="应用菜单">
       <button data-i18n="text" type="button" data-menu="file" aria-haspopup="menu">文件</button>
@@ -35,16 +45,23 @@
       <button data-i18n="text" type="button" data-menu="studio" aria-haspopup="menu">制作</button>
       <button data-i18n="text" type="button" data-menu="help" aria-haspopup="menu">帮助</button>
     </nav>
+    <div class="theme-panorama" aria-hidden="true"></div>
     <div class="app-actions">
       <button type="button" id="dst-resume" aria-haspopup="dialog" hidden></button>
-      <button data-i18n="title aria-label" type="button" id="btn-language" class="ghost icon" aria-label="界面语言" title="界面语言" aria-haspopup="dialog"><span aria-hidden="true">🌐</span></button>
+      <button type="button" id="btn-theme" aria-haspopup="dialog" aria-expanded="false" data-i18n="title aria-label" title="界面主题" aria-label="界面主题">
+        <svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" stroke-width="1.5" fill="none"><circle cx="10" cy="10" r="7.5"/><path d="M10 2.5a7.5 7.5 0 1 0 0 15Z" fill="currentColor" stroke="none" /></svg>
+        <span data-i18n="text">主题</span>
+      </button>
+      <button data-i18n="title aria-label" type="button" id="btn-language" class="ghost icon" aria-label="界面语言" title="界面语言" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" stroke-width="1.4" fill="none"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.6" ry="8"/><path d="M2 10H18"/></svg></button>
       <button data-i18n="text" type="button" id="btn-huowan" class="ai-launch" aria-expanded="false">AI 助手</button>
       <button data-i18n="title text" type="button" id="btn-help" class="ghost" title="快捷键与帮助">快捷键</button>
     </div>
   </header>
 
+  <div id="desks"></div>
   <div id="workspace">
     <main data-i18n="aria-label" id="center" aria-label="动画工作区">
+      <div id="sheet-heading"><span id="sheet-name"></span></div>
       <div data-i18n="aria-label" id="toolbar" aria-label="画布工具" role="group">
         <div data-i18n="aria-label" class="tool-group" role="group" aria-label="编辑工具">
           <button data-i18n="title text" type="button" data-tool="select" class="active" aria-pressed="true" aria-keyshortcuts="Q" title="选择 (Q)">选择<kbd aria-hidden="true">Q</kbd></button>
@@ -58,11 +75,12 @@
           <button data-i18n="title text" type="button" data-tool="paint" aria-pressed="false" aria-keyshortcuts="P" title="画笔 (P)">画笔<kbd aria-hidden="true">P</kbd></button>
         </div>
         <div data-i18n="aria-label" class="tool-group view-tools" role="group" aria-label="画布显示">
-          <button data-i18n="aria-label title text" type="button" id="btn-show-bones" class="toggle on" aria-label="骨骼显示模式" aria-pressed="true" title="切换骨骼显示范围">骨骼</button>
+          <button data-i18n="aria-label title" type="button" id="btn-show-bones" class="toggle on" aria-label="骨骼显示模式" aria-pressed="true" title="切换骨骼显示范围"><span id="bone-mode-name">骨骼</span></button>
           <button type="button" id="bone-display" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.4" aria-hidden="true"><path d="M1 4h3m4 0h7M1 12h7m4 0h3"/><circle cx="6" cy="4" r="2"/><circle cx="10" cy="12" r="2"/></svg></button>
           <button data-i18n="aria-label title text" type="button" id="btn-show-mesh" class="toggle" aria-label="显示网格" aria-pressed="false" title="显示网格">网格</button>
           <button data-i18n="aria-label title text" type="button" id="btn-show-images" class="toggle on" aria-label="显示图片" aria-pressed="true" title="显示图片">图片</button>
           <button data-i18n="title text" type="button" id="btn-clean-preview" class="toggle" aria-pressed="false" aria-keyshortcuts="V" title="隐藏画布辅助标记 (V)">纯净预览</button>
+          <button type="button" id="btn-sidebars" aria-pressed="false" aria-controls="left properties-stack"></button>
         </div>
       </div>
 
@@ -161,6 +179,10 @@
     </main>
 
     <aside data-i18n="aria-label" id="left" class="panel-col" aria-label="工程结构与资源">
+      <div id="library-switch" role="group" data-i18n="aria-label" aria-label="工程结构与资源">
+        <button type="button" data-i18n="text" data-library="hierarchy" aria-pressed="true" aria-controls="hierarchy-panel">层级</button>
+        <button type="button" data-i18n="text" data-library="assets" aria-pressed="false" aria-controls="assets-panel">资源</button>
+      </div>
       <section class="panel" id="hierarchy-panel" aria-labelledby="hierarchy-title">
         <header class="panel-head">
           <h2 data-i18n="text" class="ph-title" id="hierarchy-title">层级</h2>
@@ -195,6 +217,7 @@
     </aside>
 
     <aside data-i18n="aria-label" id="right" class="panel-col" aria-label="属性与动画">
+      <div id="properties-stack">
       <section class="panel" id="inspector-panel" aria-labelledby="inspector-title" tabindex="-1">
         <header class="panel-head">
           <h2 data-i18n="text" class="ph-title" id="inspector-title">属性</h2>
@@ -211,6 +234,7 @@
         </header>
         <div class="panel-body" id="mix-body"></div>
       </section>
+      </div>
       <section class="panel grow" id="anim-panel" aria-labelledby="animations-title">
         <header class="panel-head">
           <h2 data-i18n="text" class="ph-title" id="animations-title">动画</h2>

@@ -2,6 +2,7 @@ import { State } from '../editor/state.js'
 import { copyHistoryEntry } from '../editor/history.js'
 import { cloneDoc } from '../core/spine.js'
 import { Skeleton } from '../core/skeleton.js'
+import { paintSnapshot } from '../core/paint-layers.js'
 import { copyCanvas } from '../core/sliceedit.js'
 import { makeCommands } from './commands.js'
 
@@ -42,6 +43,7 @@ export function forkWorkspace({ state, context }) {
     doc: fork.doc,
     assets: fork.assets,
     canvas: copyCanvas(session.canvas),
+    ...(session.layers?{...paintSnapshot(session),forkNeeded:true,buffer:null,maskBuffer:null}:{}),
     sourcePage,
     sourceRegion,
     sourceImage,

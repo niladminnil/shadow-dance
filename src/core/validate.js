@@ -2,7 +2,7 @@
 import { normName } from './assets.js'
 import { blends, effects } from './composition.js'
 import { validTrack } from './mixer.js'
-import { LIMITS, particleRanges, particleShapes } from './particles.js'
+import { LIMITS, particleRanges, particleShapes, validFxCurves, validFxColors, validLifeCurves, particleBlends, ribbonMaterials } from './particles.js'
 
 const entries = value => Object.entries(value || {})
 const list = value => Array.isArray(value) ? value : []
@@ -230,7 +230,17 @@ function checkStudio(doc, { assets, bones, names, error, warn }) {
     for(const [key,[lo,hi]] of Object.entries(particleRanges)){
       if(p[key]!=null&&(!Number.isFinite(p[key])||p[key]<lo||p[key]>hi))error('PARTICLE_RANGE',{name,key})
     }
-    if(p.rate*p.life+(p.burst||0)>LIMITS.perEmitter)warn('PARTICLE_BUDGET',{name,limit:LIMITS.perEmitter})
+    if(p.originalColor!=null&&typeof p.originalColor!=='boolean')error('PARTICLE_INVALID',{name})
+    if(p.trailImage!=null&&typeof p.trailImage!=='string'||p.blend!=null&&!particleBlends.includes(p.blend)||
+       p.collision!=null&&typeof p.collision!=='boolean')error('PARTICLE_INVALID',{name})
+    if(p.trailImage&&assets&&!assets.images?.has(p.trailImage))warn('PARTICLE_IMAGE_MISSING',{name,image:p.trailImage})
+    if(p.lifeCurves!=null&&!validLifeCurves(p.lifeCurves)||p.gradient!=null&&!validFxColors(p.gradient)||
+       p.colorKeys!=null&&!validFxColors(p.colorKeys,36000))error('PARTICLE_CURVE_INVALID',{name})
+    if(p.trailMaterial!=null&&!ribbonMaterials.includes(p.trailMaterial))error('PARTICLE_MATERIAL_INVALID',{name})
+    if(!p.bone&&(p.trailWidth||p.curves?.trailWidth))warn('PARTICLE_TRAIL_NEEDS_BONE',{name})
+    if(p.curves!=null&&!validFxCurves(p.curves))error('PARTICLE_CURVE_INVALID',{name})
+    const peak=p.curves?.rate&&validFxCurves(p.curves)?Math.max(...p.curves.rate.map(k=>k.value)):p.rate
+    if(peak*p.life+(p.burst||0)>LIMITS.perEmitter)warn('PARTICLE_BUDGET',{name,limit:LIMITS.perEmitter})
   }
   const finite = Number.isFinite
   for (const [name, p] of inputs) {

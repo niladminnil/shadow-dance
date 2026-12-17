@@ -1,0 +1,89 @@
+/* The inspector is also used in narrow detached windows. All sizing follows
+   its available inline space. The graph itself uses normalized coordinates. */
+.sd-studio.sd-fx-workspace .sd-life {
+  --ink:var(--accent2);
+  & .sd-life-body { display:grid; min-width:0; gap:8px; padding:9px; container-type:inline-size }
+  & .sd-life-body [hidden] { display:none!important }
+  & .sd-life-body button {
+    display:flex; align-items:center; justify-content:center;
+    padding:3px; min-width:0; min-height:25px; font-size:11px; line-height:1.15;
+    overflow-wrap:anywhere; white-space:normal; border-radius:var(--radius)
+  }
+  & .sd-life-body button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; z-index:4 }
+  & .sd-life-body button:disabled { opacity:.44 }
+  & .sd-life-tabs, & .sd-life-patterns { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:4px }
+  & .sd-life-tabs button {
+    position:relative; color:var(--txt-dim); background:var(--bg3);
+    border:1px solid transparent; border-bottom:2px solid transparent;
+    padding:4px 1px; letter-spacing:0;
+  }
+  & .sd-life-tabs button.keyed { border-bottom-color:var(--ink) }
+  & .sd-life-tabs button:hover, & .sd-life-patterns button:hover { border-color:var(--ink); color:var(--txt) }
+  & .sd-life-tabs button[aria-pressed=true] {
+    color:var(--txt); background:color-mix(in srgb, var(--ink) 17%,var(--bg3)); border-color:var(--ink)
+  }
+  & .sd-life-screen {
+    position:relative; margin-top:1px; padding:11px 12px 22px 32px;
+    border-radius:var(--radius); border:1px solid var(--line); background:var(--bg);
+    color:var(--txt-dim); font:10px/1.2 var(--mono)
+  }
+  & .sd-life-rail { position:relative }
+  & .sd-life-top, & .sd-life-bottom, & .sd-life-start, & .sd-life-end { position:absolute; pointer-events:none }
+  & .sd-life-top, & .sd-life-bottom { text-align:right; right:calc(100% - 23px) }
+  & .sd-life-top { top:5px }
+  & .sd-life-bottom { bottom:16px }
+  & .sd-life-start, & .sd-life-end { top:calc(100% + 8px) }
+  & .sd-life-start { left:-5px }
+  & .sd-life-end { right:-5px }
+  & .sd-life-graph {
+    height:98px; position:relative; pointer-events:auto; cursor:crosshair; touch-action:none; user-select:none;
+    background:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
+    background-size:25% 25%; box-shadow:inset -1px -1px var(--line);
+  }
+  & svg {
+    pointer-events:none; display:block; height:100%; width:100%; overflow:visible;
+    stroke:var(--ink); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; fill:none
+  }
+  & [data-life=spin] .sd-life-graph::before {
+    position:absolute; content:''; top:50%; width:100%; border-top:1px dashed var(--txt-mute); pointer-events:none
+  }
+  & .sd-life-body [data-life-node] {
+    --stop:var(--ink);
+    position:absolute; width:19px; height:19px; min-height:19px; background:none; border:0;
+    padding:0; margin:0; transform:translate(-50%,-50%); cursor:grab; box-shadow:none; overflow:visible
+  }
+  & [data-life-node]::after {
+    content:''; display:block; box-sizing:border-box; width:10px; height:10px; border-radius:50%;
+    background:var(--stop); border:2px solid var(--bg); outline:1px solid var(--txt-mute)
+  }
+  & [data-life-node]:is(:hover,[aria-pressed=true]) { z-index:2 }
+  & [data-life-node]:is(:hover,[aria-pressed=true])::after { outline:2px solid var(--txt); width:12px; height:12px }
+  & [data-life-node]:active { cursor:grabbing }
+  & :is([data-life=gradient],[data-life=colorKeys]) {
+    & .sd-life-screen { padding:10px 12px 33px }
+    & .sd-life-graph { height:27px; border-radius:3px; box-shadow:inset 0 0 0 1px #0002 }
+    & .sd-life-start, & .sd-life-end { top:calc(100% + 16px) }
+    & .sd-life-top, & .sd-life-bottom { display:none }
+    & .sd-life-body [data-life-node], & [data-life-node] { transform:translate(-50%,-18%) }
+    & [data-life-node]::after { width:13px; height:13px; border-radius:2px; transform:rotate(45deg) }
+    & .sd-life-patterns button { min-height:18px; border-radius:8px; border:1px solid transparent }
+    & .sd-life-patterns button:hover { outline:1px solid var(--txt); outline-offset:2px }
+    & .sd-life-params { grid-template-columns:minmax(0,1fr) 32px minmax(75px,1fr) }
+  }
+  & .sd-life-playhead {
+    position:absolute; top:-5px; width:2px; height:31px; background:#fff; box-shadow:0 0 2px #0009;
+    border:1px solid #0007; pointer-events:none
+  }
+  & .sd-life-nav { display:grid; grid-template-columns:22px auto 22px 1fr 1fr minmax(25%,auto); align-items:center; gap:3px }
+  & .sd-life-nav span { color:var(--txt-dim); font:11px var(--mono); text-align:center; white-space:nowrap; padding-inline:1px }
+  & .sd-life-nav button { padding:2px; min-height:24px; align-self:stretch }
+  & .sd-life-nav button:not(:last-child) { font-size:14px }
+  & .sd-life-nav [data-life-action=add] { color:var(--accent2); background:var(--accent-soft) }
+  & .sd-life-params { display:grid; align-items:end; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; font-size:11px }
+  & .sd-life-params label { display:grid; gap:3px; min-width:0; color:var(--txt-dim) }
+  & .sd-life-params input { width:100%; max-width:none; min-width:0; font:12px var(--mono); padding:3px 5px }
+  & .sd-life-params input[type=color] { padding:1px 2px; cursor:pointer }
+  & .sd-life-patterns svg { width:80%; height:12px; opacity:.92; stroke-width:1.6 }
+  & .sd-life-patterns button { padding:4px; background:var(--bg); border:1px solid var(--line) }
+  & .sd-life-body small { font:11px/1.45 var(--font,inherit); color:var(--txt-dim) }
+}

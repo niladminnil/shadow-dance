@@ -1,11 +1,14 @@
+import {nativeEffects} from './unity-godot-fx.js'
+import {contractFile,runtimeClip} from './runtime-contract.js'
 // Godot 4 skeletal interchange. Export solved *local transforms* and reusable
 // attachment data. Texture count is independent of clip duration and pose rate.
 import { Skeleton, regionCorners, sampleMulti } from './skeleton.js'
 import { inputValues } from './motion.js'
-import { animationDuration, cloneDoc } from './spine.js'
+import { cloneDoc } from './spine.js'
 import { parseColor } from './math.js'
 import { regionUV } from '../render/renderer.js'
 import { zip } from './zip.js'
+import { godotConstraints, constraintKeys } from './godot-rig-constraints.js'
 import { godotRigFiles } from './godot-rig-project.js'
 
 const rounded = x => {
@@ -28,7 +31,7 @@ function local(w, p) {
   ].map(rounded)
 }
 
-function schedule(animation, duration, hz) {
+function schedule(animation, duration, hz, springs) {
   if (!Number.isFinite(duration) || duration < 0 || duration * hz > 1e6) throw new Error('动作时长或采样率超出支持范围')
   const times = new Set([0, duration])
   for (let i = 1; i < duration * hz; i++) times.add(i / hz)
@@ -55,6 +58,13 @@ function schedule(animation, duration, hz) {
     } else for (const key of Object.keys(obj)) if (key !== 'dst') visit(obj[key])
   }
   visit(animation)
+  // A 47 Hz body needs the exact 47 Hz kinematic targets even on a 60 Hz clip.
+  for (const step of new Set((springs||[]).map(b=>b.step))) {
+    if (Math.abs(hz*step-Math.round(hz*step))<1e-10) continue
+    if (duration/step>1e6) throw new Error('物理采样数超过支持范围')
+    for (let i=1;i*step<duration;i++) times.add(i*step)
+    if (times.size>1e6) throw new Error('物理采样数超过支持范围')
+  }
   return [...times].sort((a,b) => a-b)
 }
 
@@ -142,15 +152,6 @@ function geometry(sk, att, slot, assets, textures, flipV) {
   return data
 }
 
-function payload(doc, event) {
-  const def = doc.events?.[event.name] || {}
-  return { time:event.time || 0, name:event.name,
-    intValue:event.intValue ?? event.int ?? def.int ?? 0,
-    floatValue:event.floatValue ?? event.float ?? def.float ?? 0,
-    stringValue:event.stringValue ?? event.string ?? def.string ?? '',
-    audio:def.audio || '', volume:event.volume ?? def.volume ?? 1, balance:event.balance ?? def.balance ?? 0 }
-}
-
 async function encodePng(image) {
   const canvas = document.createElement('canvas')
   canvas.width = image.naturalWidth || image.width
@@ -162,7 +163,9 @@ async function encodePng(image) {
 }
 
 export async function exportGodotRig(state, opts = {}) {
-  const sk = new Skeleton(cloneDoc(state.doc))
+  const doc = cloneDoc(state.doc)
+  doc.animations ||= {}
+  const sk = new Skeleton(doc)
   if (!sk.bones.length) throw new Error('请先创建骨骼')
   if (!Object.keys(sk.animations).length) sk.animations.setup = {}
   const hz = opts.hz ?? 60
@@ -176,11 +179,9 @@ export async function exportGodotRig(state, opts = {}) {
     skins.push({name,layers:sk.skinLayers.slice(),animations:[]})
   }
   const initialSkin = sk.skinLayers.length > 1 ? skins.at(-1).name : sk.skinLayers[0]
-  const clips = Object.entries(sk.animations).map(([name,anim]) => ({
-    name, duration:animationDuration(anim),
-    events:(anim.events || []).map(e => payload(sk.doc,e)).sort((a,b) => a.time-b.time) }))
+  const clips = Object.keys(sk.animations).map(name=>runtimeClip(sk.doc,name))
   const flags = new Set()
-  if (sk.doc.studio?.particles?.length) flags.add('实时骨骼包未嵌入粒子效果，请使用影舞烘焙帧包保留特效。')
+
   const data = { format:'shadow-dance-godot-rig', version:1, hz, project:state.projectName,
     bones:sk.bones.map(b => ({name:b.name, parent:b.parentIndex, length:b.length, rest:local(b.setupWorld,b.parent?.setupWorld),
       drivers:[],sign_x:Math.sign(b.setup.scaleX)||1,sign_y:Math.sign(b.setup.scaleY)||1})),
@@ -189,6 +190,13 @@ export async function exportGodotRig(state, opts = {}) {
     initial:clips.some(c=>c.name===state.animName) ? state.animName : clips[0].name,
     clips, skins, tracks:tracks.list, attachments:attachments.list,
     inputs:sk.doc.studio?.inputs || [], transitions:sk.doc.studio?.transitions || [] }
+  data.constraints = godotConstraints(sk)
+  const live=data.constraints.mode==='live'
+  const bodies=(doc.physics||[]).slice().sort((a,b)=>(a.order||0)-(b.order||0))
+  if (live) {
+    data.version=2
+    flags.add('实时求解 '+data.constraints.ik.length+' 条 IK、'+data.constraints.follows.length+' 条变换及 '+bodies.length+' 个弹簧。')
+  } else if (data.constraints.reason) flags.add('保留整组约束采样，原因是'+data.constraints.reason+'。')
   if (data.slots.some(s=>s.bone<0)) throw new Error('存在未绑定到骨骼的插槽')
   for (const d of sk.doc.studio?.drivers || []) {
     const bone = sk.boneByName.get(d.target)
@@ -197,7 +205,7 @@ export async function exportGodotRig(state, opts = {}) {
     data.bones[bone.index].drivers.push({input,field:d.field,from:d.from,to:d.to,low:d.low??0,high:d.high??1})
   }
   if (data.slots.some(s=>s.blend==='screen')) flags.add('滤色插槽在 Godot 中以加法近似。')
-  const schedules = clips.map(c => schedule(sk.animations[c.name],c.duration,hz))
+  const schedules = clips.map(c => schedule(sk.animations[c.name],c.duration,hz,data.constraints.springs))
   const total = schedules.reduce((sum,ts)=>sum+ts.length,0)*skins.length
   let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity, done=0
   for (const skin of skins) {
@@ -206,6 +214,8 @@ export async function exportGodotRig(state, opts = {}) {
     for (const [ci,clip] of clips.entries()) {
       const bones = sk.bones.map(track), slots = sk.slots.map(track), order = track()
       const inputs = data.inputs.map(track)
+      const controls=live?Array.from({length:sk.constraints.length+bodies.length},track):[]
+      const animation=sk.animations[clip.name]
       const times = schedules[ci]
       const checkAt = new Set([0,Math.floor(times.length/2),times.length-1])
       for (const [ti,t] of times.entries()) {
@@ -215,7 +225,15 @@ export async function exportGodotRig(state, opts = {}) {
           data.inputs.forEach((rec,i)=>inputs[i].add(t,rounded(values[rec.name])))
         }
         const probes = []
-        for (const b of sk.bones) bones[b.index].add(t,local(b.world,b.parent?.world))
+        if (live) {
+          // updateWorldTransform restores the local pose after solving. This gives
+          // us exact pre-constraint animation inputs without a second skeleton.
+          for (const b of sk.bones) {
+            const p=b.pose
+            bones[b.index].add(t,[p.x,p.y,p.rotation,p.scaleX,p.scaleY,p.shearX,p.shearY].map(rounded))
+          }
+          constraintKeys(sk,animation,t,bodies).forEach((key,i)=>controls[i].add(t,key.map(rounded)))
+        } else for (const b of sk.bones) bones[b.index].add(t,local(b.world,b.parent?.world))
         order.add(t,sk.drawOrder.slice())
         for (const slot of sk.slots) {
           const att = sk.currentAttachment(slot)
@@ -247,13 +265,21 @@ export async function exportGodotRig(state, opts = {}) {
         }
       }
       const store = t => tracks.intern(t.keys)
-      skin.animations.push({bones:bones.map(store),slots:slots.map(store),order:store(order),inputs:inputs.map(store)})
+      const record={bones:bones.map(store),slots:slots.map(store),order:store(order),inputs:inputs.map(store)}
+      if (live) {
+        record.controls=controls.map(store)
+        record.resets=bodies.map(b=>[...(animation.physics?.['']?.reset||[]),...(animation.physics?.[b.name]?.reset||[])]
+          .map(k=>k.time||0).sort((a,b)=>a-b))
+      }
+      skin.animations.push(record)
     }
   }
+  data.fx = nativeEffects(doc,skins.map(s=>s.layers),clips,flags)
   data.notes = [...flags]
   data.textures = [...textures.values()].map(i=>'Rig/texture_'+i+'.png')
   data.bounds = [left,top,Math.max(1,right-left),Math.max(1,bottom-top)].map(rounded)
   const files = godotRigFiles(data,references)
+  files.push(contractFile(sk.doc,'godot',data.constraints.mode,flags))
   for (const [image,id] of textures) {
     const bytes = await (opts.encode || encodePng)(image)
     files.push({name:data.textures[id],data:bytes})

@@ -1,0 +1,74 @@
+{
+  "node": "v24.24.0",
+  "platform": "win32",
+  "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+  "shadowDanceSolverLF": "60f91b085f589688dbdd1f1cd5311dca8513ecab833bf475a8dc04bffac0954b",
+  "rigbyVersion": "0.6.2",
+  "rigbySolverLF": "ece3bae0b9181784879a1c67074033e615eae9239bc2d64088e1d326660829d7",
+  "sample": "paper-robot.json",
+  "sha256": "5804abfe3425466eb07a3a5012d8c4a4fbcd7822c7d802417ae44a49f63f2f78",
+  "sha256LF": "aa64007a7840d5719931cae3876b27f787bb79a2fe03d6e923b7d1a2d9b87ea0",
+  "fps": 60,
+  "bones": 21,
+  "clips": [
+    {
+      "name": "idle",
+      "duration": 2.4,
+      "frames": 145,
+      "maxAbsolute": 0.03133055151027975,
+      "maxLinear": 0.001627827144385488,
+      "maxPixels": 0.03133055151027975,
+      "worst": {
+        "time": 1.1666666666666667,
+        "bone": "near-hand",
+        "entry": "y",
+        "shadow": 94.32025795358604,
+        "rigby": 94.35158850509632
+      }
+    },
+    {
+      "name": "walk",
+      "duration": 1.2,
+      "frames": 73,
+      "maxAbsolute": 0,
+      "maxLinear": 0,
+      "maxPixels": 0
+    },
+    {
+      "name": "wave",
+      "duration": 2.3,
+      "frames": 139,
+      "maxAbsolute": 1.311792139147073,
+      "maxLinear": 0.023923821702100112,
+      "maxPixels": 1.311792139147073,
+      "worst": {
+        "time": 0.4,
+        "bone": "near-hand",
+        "entry": "x",
+        "shadow": 62.88965944106821,
+        "rigby": 61.57786730192114
+      }
+    }
+  ],
+  "rigbyWarnings": [],
+  "diagnostic": {
+    "scope": "Derived bone keys with normalized per-channel Bezier evaluation, excluded from benchmark",
+    "maxPixels": 0.001848104211376267
+  },
+  "worldMatrices": 7497,
+  "bench": {
+    "scope": "JS pose evaluation only, sequential runs in one Node process",
+    "warmup": 2000,
+    "samples": 10000,
+    "shadowDance": {
+      "p50us": 25.39999999999054,
+      "p95us": 43.299999999987904,
+      "cpuMs": 328
+    },
+    "rigby": {
+      "p50us": 3.199999999992542,
+      "p95us": 4.399999999918691,
+      "cpuMs": 63
+    }
+  }
+}

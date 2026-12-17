@@ -1,6 +1,9 @@
 // 骨匠 OSSA — 视口：渲染循环、骨骼叠加层、选择与变换操作
 import { RAD } from '../core/math.js'
-import { boneDisplay, boneRadius, paintBone } from './bone-display.js'
+import { decodeMesh } from '../core/mesh.js'
+import { previewWeightIsland } from './weight-island.js'
+import { editorPalette } from './theme-palette.js'
+import { boneDisplay, boneRadius, paintBone, ringRadius } from './bone-display.js'
 import { canvasBackgroundAppearance, normalizeCanvasBackground, THEME_CANVAS_BACKGROUND } from './canvas-background.js'
 import { createTranslator } from '../i18n/index.js'
 import { editorMessages } from '../i18n/editor.js'
@@ -20,9 +23,16 @@ export class Viewport {
     this.mouse = { x: 0, y: 0, wx: 0, wy: 0 }
     this._bind()
     this._resize()
-    window.addEventListener('resize', () => this._resize())
+    const resize = () => {
+      // Theme changes can resize the stage without a window resize. Setting
+      // canvas.width clears the overlay, even when a panned camera stays put.
+      if (this.w === this.viewW && this.h === this.viewH && this.dpr === Math.min(2, window.devicePixelRatio || 1)) return
+      this._resize()
+      if (this.renderer && this.w && this.h) this.draw()
+    }
+    window.addEventListener('resize', resize)
     if (typeof ResizeObserver === 'function') {
-      this.stageResize = new ResizeObserver(() => this._resize())
+      this.stageResize = new ResizeObserver(resize)
       this.stageResize.observe(this.overlay.parentElement)
     }
   }
@@ -57,13 +67,14 @@ export class Viewport {
       checker: background.checker,
       grid: showGrid && !cleanPreview ? background.gridColors : null,
     })
+    this.monitorFrame?.()
     if (cleanPreview !== this.previewing) {
       this.previewing = cleanPreview
       this.overlay.style.cursor = cleanPreview ? 'grab' : ''
       this.overlay.style.opacity = cleanPreview ? '0' : ''
     }
     if (cleanPreview) this.clearOverlay()
-    else this.drawOverlay()
+    else this.drawOverlay(background)
   }
 
   drawScene(clearColor, { showImages = this.state.view.showImages, checker = null, grid = null, onion = false } = {}) {
@@ -83,10 +94,14 @@ export class Viewport {
 
   canvasBackground() {
     const selected = this.state.view.canvasBackground
-    if (this.background && this.background.selected === selected) return this.background
+    const palette = editorPalette()
+    if (this.background?.palette === palette && this.background.selected === selected) return this.background
     const stage = this.overlay.parentElement
-    const theme = normalizeCanvasBackground(getComputedStyle(stage).getPropertyValue('--stage')) || THEME_CANVAS_BACKGROUND
-    this.background = { selected, ...canvasBackgroundAppearance(selected || theme) }
+    const color = selected || normalizeCanvasBackground(globalThis.getComputedStyle?.(stage).getPropertyValue('--stage')) || THEME_CANVAS_BACKGROUND
+    const appearance = canvasBackgroundAppearance(color)
+    // A saved custom color or checkerboard owns its grid and clear color.
+    if (!selected && appearance.light && palette.gridColors) appearance.gridColors = palette.gridColors
+    this.background = { selected, palette, ...appearance }
     stage.style.backgroundColor = selected ? this.background.color : ''
     stage.dataset.canvasLight = String(this.background.light)
     return this.background
@@ -96,8 +111,9 @@ export class Viewport {
     this.ctx.clearRect(0, 0, this.overlay.width / this.dpr, this.overlay.height / this.dpr)
   }
 
-  drawOverlay() {
+  drawOverlay(background = this.canvasBackground()) {
     const ctx = this.ctx
+    this.tools = background.light ? background.palette.light : background.palette.dark
     const s = this.state
     this.clearOverlay()
 
@@ -141,7 +157,7 @@ export class Viewport {
     if (!verts) return
     const tris = att.triangles && (att.type === 'mesh' || att.type === 'linkedmesh') ? att.triangles : [0, 1, 2, 2, 3, 0]
     ctx.save()
-    ctx.strokeStyle = 'rgba(77,159,224,0.9)'
+    ctx.strokeStyle = this.tools.slot
     ctx.lineWidth = 1.5
     ctx.beginPath()
     for (let i = 0; i < tris.length; i += 3) {
@@ -159,8 +175,8 @@ export class Viewport {
   drawMeshes(ctx) {
     const s = this.state
     ctx.save()
-    ctx.strokeStyle = 'rgba(232,163,61,0.55)'
-    ctx.fillStyle = 'rgba(232,163,61,0.9)'
+    ctx.strokeStyle = this.tools.mesh
+    ctx.fillStyle = this.tools.vertex
     ctx.lineWidth = 1
     for (const slot of s.skel.slots) {
       const att = s.skel.currentAttachment(slot)
@@ -282,7 +298,7 @@ export class Viewport {
   drawBones(ctx) {
     const shapes = this.visibleBoneGeometry()
     if (!shapes.length) return
-    const guide = BONE_GUIDES[this.canvasBackground().light ? 'light' : 'dark']
+    const guide = BONE_GUIDES[this.background.light ? 'light' : 'dark']
     const selected = shapes.find((shape) => shape.selected)
     const hovered = shapes.find((shape) => shape.bone.name === this.hover?.name)
     const chain = this.state.view.boneMode === 'sel' && selected
@@ -309,6 +325,16 @@ export class Viewport {
     }
 
     const display=boneDisplay(this.state.view.boneDisplay)
+    if(display.outline==='ring'){
+      // Stop before an adjoining joint. Keep the actual tip for picking, labels and offsets.
+      const index=new Map(shapes.map(s=>[s.bone,s]))
+      for(const child of shapes){
+        const parent=index.get(child.bone.parent)
+        if(!parent||Math.hypot(parent.tail.x-child.head.x,parent.tail.y-child.head.y)>1)continue
+        const gap=ringRadius(display,child===selected||child===hovered)*1.22+display.edge
+        parent.clearance=Math.max(parent.clearance||0,gap)
+      }
+    }
     const paint=(shape,role)=>{
       const passive=role==='passive'
       const related=passive && selected && (shape.bone===selected.bone.parent || shape.bone.parent===selected.bone)
@@ -360,14 +386,15 @@ export class Viewport {
       if(score<best){best=score;x=left;y=top}
       if(!score || (this.state.playing && score<80))break
     }
+    const colors = selected ? this.background.palette.selectedLabel : this.background.palette.label
     ctx.beginPath()
     ctx.roundRect(x, y, pillWidth, 20, 5)
-    ctx.fillStyle = '#151f30'
+    ctx.fillStyle = colors.fill
     ctx.fill()
-    ctx.strokeStyle = selected?'#d5a04f':'#7799b5'
+    ctx.strokeStyle = colors.border
     ctx.lineWidth = 1
     ctx.stroke()
-    ctx.fillStyle = selected?'#ffe2a1':'#ebf6ff'
+    ctx.fillStyle = colors.text
     ctx.textBaseline = 'middle'
     ctx.fillText(label, x + 8, y + 10)
   }
@@ -378,7 +405,7 @@ export class Viewport {
     for (const c of s.skel.iks) {
       if (!c.target) continue
       const p = this.w2s(c.target.world.x, c.target.world.y)
-      ctx.strokeStyle = 'rgba(120,220,180,0.8)'
+      ctx.strokeStyle = this.tools.ik
       ctx.beginPath()
       ctx.moveTo(p.x - 5, p.y - 5); ctx.lineTo(p.x + 5, p.y + 5)
       ctx.moveTo(p.x + 5, p.y - 5); ctx.lineTo(p.x - 5, p.y + 5)
@@ -398,8 +425,8 @@ export class Viewport {
     if (!b) return
     const p = this.w2s(b.world.x, b.world.y)
     ctx.save()
-    ctx.strokeStyle = 'rgba(255,212,121,0.9)'
-    ctx.fillStyle = 'rgba(255,212,121,0.95)'
+    ctx.strokeStyle = this.tools.gizmo
+    ctx.fillStyle = this.tools.knob
     ctx.lineWidth = 1
     if (s.tool === 'rotate') {
       ctx.beginPath(); ctx.arc(p.x, p.y, 34, 0, Math.PI * 2); ctx.stroke()
@@ -434,8 +461,8 @@ export class Viewport {
     if (!t || !t.points.length) return
     const pts = t.points.map((p) => this.w2s(p.x, p.y))
     ctx.save()
-    ctx.strokeStyle = 'rgba(120,220,180,0.9)'
-    ctx.fillStyle = 'rgba(120,220,180,0.08)'
+    ctx.strokeStyle = this.tools.mask
+    ctx.fillStyle = this.tools.maskFill
     ctx.lineWidth = 1.5
     ctx.setLineDash([5, 4])
     ctx.beginPath()
@@ -449,7 +476,7 @@ export class Viewport {
       const hover = this.hoverMask === i
       ctx.beginPath()
       ctx.arc(p.x, p.y, hover ? 5.5 : 4, 0, Math.PI * 2)
-      ctx.fillStyle = hover ? '#ffd479' : '#78dcb4'
+      ctx.fillStyle = hover ? this.tools.hover : this.tools.point
       ctx.fill()
       ctx.strokeStyle = 'rgba(0,0,0,.6)'
       ctx.lineWidth = 1
@@ -564,7 +591,7 @@ export class Viewport {
       const isHover = this.hoverVertex === i
       ctx.beginPath()
       ctx.arc(p.x, p.y, isHover ? 5.5 : 3.2, 0, Math.PI * 2)
-      ctx.fillStyle = isHover ? '#ffd479' : 'rgba(120,220,180,0.85)'
+      ctx.fillStyle = isHover ? this.tools.hover : this.tools.deform
       ctx.fill()
       ctx.strokeStyle = 'rgba(0,0,0,.6)'
       ctx.lineWidth = 1
@@ -589,6 +616,7 @@ export class Viewport {
   }
 
   startWeight(p, e) {
+    if (e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) return previewWeightIsland(this, p)
     const s = this.state
     // 没有选中网格时，点一下选中它
     let target = this.deformTarget()
@@ -630,10 +658,15 @@ export class Viewport {
     const sv = this.meshScreenVerts(t.slot, t.att)
     if (!sv) return
     const boneIdx = s.doc.bones.findIndex((b) => b.name === s.sel.bone)
+    const att = s.meshAttachment(t.slot.name, t.slot.attachmentName)
+    if (!att) return
+    const mesh = decodeMesh(att)
+    const marks = this.weightPreview?.att === att ? this.weightPreview.changed : null
     ctx.save()
     for (let i = 0; i < sv.length; i++) {
-      const ws = s.vertexWeights(t.slot.name, t.slot.attachmentName, i)
-      const w = boneIdx >= 0 ? (ws.find((x) => x.boneIndex === boneIdx) || { w: 0 }).w : 0
+      const w = mesh.weighted
+        ? (mesh.verts[i]?.infl.find(x => x.boneIndex === boneIdx)?.w ?? 0)
+        : Number(t.slot.bone.index === boneIdx)
       const p = sv[i]
       const r = 4 + w * 4
       // 蓝(0) → 绿(0.5) → 红(1)
@@ -645,8 +678,18 @@ export class Viewport {
       ctx.strokeStyle = 'rgba(0,0,0,.5)'
       ctx.lineWidth = 1
       ctx.stroke()
+      if (marks?.has(i)) {
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, r + 3, 0, Math.PI * 2)
+        ctx.lineWidth = 4
+        ctx.strokeStyle = '#101724'
+        ctx.stroke()
+        ctx.lineWidth = 2
+        ctx.strokeStyle = this.tools.hover
+        ctx.stroke()
+      }
       if (w > 0.01 && s.cam.zoom > 0.9) {
-        ctx.fillStyle = 'rgba(255,255,255,.85)'
+        ctx.fillStyle = this.tools.weightText
         ctx.font = '9px Consolas, monospace'
         ctx.fillText(Math.round(w * 100) + '%', p.x + 6, p.y - 5)
       }
@@ -657,7 +700,7 @@ export class Viewport {
   // ---------------------------------------------------------------- 拾取
   pickBone(sx, sy, cycle=false) {
     const hits=[]
-    const scale=boneDisplay(this.state.view.boneDisplay).scale
+    const display=boneDisplay(this.state.view.boneDisplay),scale=display.scale
     let bestJoint = null, bestShaft = null
     let jointDistance = Infinity, shaftDistance = Infinity
     const active = this.state.sel.bone
@@ -665,7 +708,7 @@ export class Viewport {
       const { head, tail, length, selected } = shape
       const pivotDistance = Math.hypot(sx - head.x, sy - head.y)
       const r=boneRadius(length,scale,selected)
-      const radius=Math.max(selected?10:8,r+2)
+      const radius=Math.max(selected?10:8,r+2,display.outline==='ring'?ringRadius(display,selected)*1.25+2:0)
       const shaftRadius=Math.max(selected?8:6,r*(1-pivotDistance/Math.max(length,1))+2)
       const distance=length>2?distToSegment(sx,sy,head.x,head.y,tail.x,tail.y):Infinity
       if (cycle && (pivotDistance<=radius || distance<=shaftRadius)) hits.push(shape.bone)

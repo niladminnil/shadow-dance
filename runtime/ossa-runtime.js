@@ -1,3 +1,4 @@
+import {runtimeContract,runtimeEvent} from '../src/core/runtime-contract.js'
 // 骨匠 OSSA — 引擎无关运行时（零依赖）
 // 只依赖骨架数据与 core 的纯数学模块，不碰 DOM/WebGL：Phaser/Pixi/Unity/Godot/自研引擎都能直接接
 //
@@ -57,7 +58,7 @@ export class AnimationState {
   setAnimation(name, opts = {}) {
     if (!Object.hasOwn(this.skeleton.animations, name)) throw new Error('动画不存在: ' + name)
     const anim = this.skeleton.animations[name]
-    const duration = Math.max(animationDuration(anim), Number.isFinite(anim.duration) ? anim.duration : 0)
+    const duration = animationDuration(anim,true)
     const prev = this.current
     const restart = prev?.name === name && !opts.restart
     if (prev && !restart) this.emit('end', { name: prev.name, time: prev.time })
@@ -156,13 +157,7 @@ export class AnimationState {
       const t = k.time || 0
       const reached = time => time > 0 ? t <= time + 1e-10 : t <= time
       if (reached(from) || !reached(to)) continue
-      const def = this.skeleton.doc.events?.[k.name] || {}
-      const payload = {
-        name: k.name, time: t, animation: track.name,
-        intValue: k.intValue ?? k.int ?? def.int,
-        floatValue: k.floatValue ?? k.float ?? def.float,
-        stringValue: k.stringValue ?? k.string ?? def.string,
-      }
+      const payload = {...runtimeEvent(this.skeleton.doc,k),animation:track.name}
       out.push(payload)
       this.emit('event', payload)
     }
@@ -186,7 +181,7 @@ export class AnimationState {
   if (layers) skeleton.setSkinLayers(layers)
   skeleton.meshFlipV = opts.meshFlipV ?? project?.view?.meshFlipV ?? false
   const state = new AnimationState(skeleton)
-  return { skeleton, state, assets, doc: skeleton.doc }
+  return { skeleton, state, assets, doc: skeleton.doc, contract:()=>runtimeContract(skeleton.doc) }
 }
 
 /**

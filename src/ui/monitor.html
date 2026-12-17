@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Shadow Dance</title>
+<style>
+html,body{margin:0;overflow:hidden;background:#0f121a;color:#ced6df;width:100%;height:100%;font:13px system-ui}
+body{display:grid;grid-template-rows:minmax(0,1fr) auto}
+canvas{display:block;width:100%;height:100%;object-fit:contain}
+footer{padding:9px 16px;background:#191d27}
+span{float:right;font-family:Consolas,monospace}
+[data-theme=atelier] body{background:radial-gradient(#211e182e .7px,transparent .8px) 0 0/17px 17px,#f1efe9}
+[data-theme=atelier] footer{background:#161616;color:white;font-weight:600;letter-spacing:.1em}
+[data-theme=atelier] footer::before{content:"";display:inline-block;background:#ff7537;width:8px;height:8px;margin-right:12px}
+[data-theme=aurora] body{background:#eeeaf2 url("../../assets/aurora-mist.png") center/cover;padding:10px;gap:10px;box-sizing:border-box}
+[data-theme=aurora] footer{border:1px solid white;border-radius:24px;background:#ffffffbf;color:#493d53;font-weight:600;box-shadow:0 4px 14px #5749541a}
+[data-theme=aurora] footer::before{content:"";display:inline-block;width:11px;height:11px;margin-right:10px;border-radius:50%;background:radial-gradient(circle at 32% 21%,white,#f1b7a5 46%,#9678a6 82%)}
+</style>
+<canvas width="1" height="1"></canvas><footer><span></span>SHADOW DANCE</footer>
+<script type="module">
+const id=location.hash.slice(1)
+if(!/^[a-f0-9-]{36}$/.test(id))throw Error('Invalid preview identifier')
+const channel=new BroadcastChannel('shadow-monitor-'+id)
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d')
+const status=document.querySelector('span')
+channel.onmessage=({data})=>{
+  if(data==='stop'){status.textContent='—';window.close();return}
+  if(['classic','atelier','aurora'].includes(data?.theme))document.documentElement.dataset.theme=data.theme
+  if(!data?.frame)return
+  const {frame,caption}=data
+  if(canvas.width!==frame.width||canvas.height!==frame.height){
+    canvas.width=frame.width
+    canvas.height=frame.height
+  }
+  ctx.clearRect(0,0,canvas.width,canvas.height)
+  ctx.drawImage(frame,0,0)
+  frame.close()
+  status.textContent=caption
+  channel.postMessage('next')
+}
+channel.postMessage('ready')
+window.addEventListener('pagehide',()=>{channel.postMessage('closed');channel.close()})
+</script>
+</html>

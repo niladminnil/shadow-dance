@@ -1,5 +1,14 @@
 // English, Japanese and Russian. Simplified Chinese uses the source label.
 export const workspaceMessages = {
+  "图层自动绑骨…": ["Rig image layers…","レイヤーを自動リグ…","Автопривязка слоёв…","Ebenen automatisch riggen…"],
+  "请先导入分层 PSD 或独立图片，关闭网格纵向翻转。": ["Import a layered PSD or loose images and turn off vertical mesh flipping.","レイヤー付き PSD または画像を読み込み、メッシュの上下反転をオフにします。","Импортируйте PSD со слоями или изображения и отключите отражение сетки по вертикали.","PSD mit Ebenen oder Einzelbilder importieren und vertikale Mesh-Spiegelung deaktivieren."],
+  "保留原组层级和贴图。长图层生成可弯曲的双骨网格，短图层生成单骨网格。": ["Groups and textures stay in place. Long layers bend with two bones. Compact layers use one bone.","グループと画像を保持し、長いレイヤーは2本、それ以外は1本でリグを作成します。","Группы и текстуры сохраняются. Вытянутые слои получат две кости для сгиба, остальные одну.","Gruppen und Texturen bleiben erhalten. Lange Ebenen erhalten zwei Knochen zum Biegen, kompakte einen."],
+  "生成骨骼与权重": ["Generate bones and weights","ボーンとウェイトを生成","Создать кости и веса","Knochen und Gewichte erzeugen"],
+  "已绑定 {n} 个图层，生成 {b} 根骨骼": ["Bound {n} layers with {b} bones","{n} レイヤーに {b} 本のボーンを生成","Привязано слоёв {n}, костей {b}","{n} Ebenen mit {b} Knochen verbunden"],
+  "全部可绑定图层": ["All eligible layers","対象レイヤーすべて","Все доступные слои","Alle geeigneten Ebenen"],
+  "按长宽比": ["By aspect ratio","縦横比で自動判定","По пропорциям","Nach Seitenverhältnis"],
+  "单骨": ["One bone","1 本","Одна кость","Ein Knochen"],
+  "双骨": ["Two bones","2 本","Две кости","Zwei Knochen"],
   "影舞 v0.3 · 2D 骨骼动画编辑器": ["Shadow Dance v0.3 · 2D Skeletal Animation Editor", "影の舞 v0.3 · 2D ボーンアニメーションエディター", "«Танец теней» v0.3 · Редактор скелетной 2D-анимации", "Schattentanz v0.3 · Editor für 2D-Skelettanimation"],
   "影舞 · 2D 骨骼动画编辑器": ["Shadow Dance · 2D Skeletal Animation Editor", "影の舞 · 2D ボーンアニメーションエディター", "«Танец теней» · Редактор скелетной 2D-анимации", "Schattentanz · Editor für 2D-Skelettanimation"],
   "影舞": ["Shadow Dance", "影の舞", "Танец теней", "Schattentanz"],

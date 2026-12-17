@@ -488,6 +488,20 @@ function encode(doc, version) {
   const slots = new Map(out.slots.map(s => [s.name, s]))
   for (const [name, event] of entries(doc.events)) put(out.events, name, pick(event, [...eventFields,'audio']))
   for (const [name, anim] of entries(doc.animations)) put(out.animations, name, animation(anim, ctx, name, slots))
+  // Pin the editor's event defaults. 4.2 TS uses 1/0 for omitted audio keys;
+  // 4.3.13 TS reads omitted balance from the definition's volume.
+  if (ctx.physics) {
+    for (const def of Object.values(out.events)) if (def.audio) {
+      def.volume ??= 1
+      def.balance ??= 0
+    }
+    for (const clip of Object.values(out.animations)) for (const key of clip.events || []) {
+      const def = out.events[key.name]
+      if (!def?.audio) continue
+      key.volume ??= def.volume
+      key.balance ??= def.balance
+    }
+  }
   if (ctx.v43) writeSpine43(out, ctx)
   else if (ctx.excluded.size || doc.slider?.length) {
     const sorted=['ik','path','transform','physics'].flatMap(k=>out[k] || [])

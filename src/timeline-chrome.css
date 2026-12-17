@@ -1,0 +1,279 @@
+/* Classic retains its original flex items and native text. */
+.tlc-deck { display:contents }
+.tlc-icon { display:none }
+
+:root:is([data-theme=atelier],[data-theme=aurora]) #timeline {
+  container:tracks / inline-size;
+
+  & .tlc-icon {
+    display:block; width:17px; height:17px; flex:none; pointer-events:none;
+    fill:none; stroke:currentColor; stroke-width:1.85; stroke-linejoin:miter;
+  }
+  & .tlc-icon path + path { stroke:none; fill:currentColor }
+  & #tl-head, & .tl-transport, & .tl-transport-actions, & .tl-transport-position {
+    flex-wrap:nowrap; min-width:0; gap:7px; padding:0; max-width:none
+  }
+  & #tl-head { min-height:0; padding-inline:10px; align-items:center; background:transparent }
+  & .tl-clip { flex:1 1 auto; min-width:0 }
+  & #tl-anim-info { max-width:42%; overflow:hidden; text-overflow:ellipsis }
+  & .tl-anim { gap:0; flex:0 1 auto }
+  & #anim-select { width:clamp(80px,13cqw,170px); min-width:0; font-weight:600 }
+  & .tl-controls { flex-wrap:nowrap; gap:3px }
+  & :is(#tl-head, .tl-transport) button {
+    display:inline-flex; align-items:center; justify-content:center; gap:0;
+    min-width:29px; height:29px; min-height:29px; padding:0;
+    border:0; color:var(--txt-dim); background:none; font-size:0
+  }
+  & :is(#tl-head, .tl-transport) button:is(:hover,:focus-visible):not(:disabled,[aria-disabled=true]) {
+    background:var(--sel-bg); color:var(--txt)
+  }
+  & :is(#tl-head,.tl-transport) :where(button,select,input):focus-visible {
+    outline:2px solid var(--focus); outline-offset:0
+  }
+  & #tl-head .tl-controls button[aria-pressed=true] { background:var(--accent); color:white }
+  & #tl-head #btn-key { color:var(--signal) }
+  & #tl-head #btn-autokey { color:var(--txt-mute); background:transparent }
+  & #tl-head #btn-autokey[aria-pressed=true] { background:color-mix(in srgb,var(--signal) 10%,transparent); color:var(--txt) }
+  & #btn-autokey[aria-pressed=true] path + path { fill:var(--signal) }
+  & #tl-head #btn-autokey:not([aria-pressed=true]) path + path { fill:none; stroke:currentColor; stroke-width:1.4 }
+  & .tl-anim button { min-width:24px }
+  & .tl-anim .tlc-icon { width:14px }
+  & .tl-transport { min-height:0; border-bottom:0 }
+  & .playback { gap:2px; justify-content:center }
+  & .playback #btn-play {
+    border-radius:50%; width:32px; height:32px; min-width:32px; color:white;
+    position:relative; display:grid; place-items:center; flex:none
+  }
+  & .playback #btn-play::before {
+    content:""; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:11px; height:12px; margin-left:1px; background:currentColor;
+    clip-path:polygon(0 0,100% 50%,0 100%)
+  }
+  & .playback #btn-play[aria-pressed=true]::before {
+    margin-left:0; clip-path:polygon(0 0,33% 0,33% 100%,67% 100%,67% 0,100% 0,100% 100%,0 100%)
+  }
+  & .tl-key-navigation { gap:0; padding:0; border:0 }
+  & .tl-key-navigation button { min-width:27px }
+  & .tl-key-navigation button[aria-disabled=true] { opacity:.4 }
+  & .tl-key-navigation button span { display:none }
+  & #tl-key-navigation-label, & .playback-rate span {
+    display:block; position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)
+  }
+  & .tl-transport select, & #tl-head select {
+    padding:3px 4px; font-size:12px; min-height:27px; border:1px solid transparent; background-color:transparent
+  }
+  & :is(.tl-transport,#tl-head) select:hover { border-color:var(--line) }
+  & #playback-rate { font-family:var(--mono); width:68px }
+  & .tl-transport .chk { cursor:pointer; font-size:12px; gap:6px; padding-inline:5px }
+  & #timeline-scrubber::-moz-range-thumb { background:var(--signal); border:2px solid white; border-radius:50% }
+  & #chk-loop { cursor:pointer }
+  & #timeline-scrubber {
+    appearance:none; height:24px; width:100%; min-width:0; margin:0;
+    background:transparent; accent-color:var(--signal); cursor:ew-resize
+  }
+  & #timeline-scrubber::-webkit-slider-thumb { appearance:none }
+  & #timeline-scrubber::-moz-range-track { height:3px; background:var(--line) }
+  & #timeline-scrubber:disabled { opacity:.5; cursor:default }
+  & #time-readout { min-width:0; text-align:center; line-height:1.25; font-variant-numeric:tabular-nums }
+}
+
+/* Atelier. The readout and shuttle share the track labels' 178px column.
+   At narrow widths they return to the natural document order. */
+:root[data-theme=atelier] #timeline {
+  & .tlc-soft { display:none }
+  & #tl-head { padding-block:4px }
+  & #timeline-title { font-weight:650; font-size:13px }
+  & .tl-clip { gap:10px }
+  & .tl-anim { border:1px solid var(--line); background:var(--input) }
+  & #anim-select { min-height:25px; border-radius:0 }
+  & .tl-transport { padding:4px 9px; border-bottom:1px solid var(--line) }
+  & :is(#tl-head, .tl-transport) button { border-radius:0 }
+  & #tl-head :is(#btn-mode-dope,#btn-mode-graph)[aria-pressed=true] {
+    background:#171716; color:white
+  }
+  & #tl-head #btn-autokey[aria-pressed=true] { box-shadow:inset 0 -2px var(--signal) }
+  & #tl-head .tb-sep { height:21px; margin-inline:5px }
+  & .playback #btn-play { background:#151514; box-shadow:none }
+  & .playback #btn-play:is(:hover,:focus-visible):enabled { background:#383836; color:white }
+  & .tl-key-navigation { border-right:1px solid var(--line); padding-inline:4px }
+  & #time-readout { font-size:12px; font-weight:500; letter-spacing:.025em; color:var(--txt) }
+  & #timeline-scrubber::-webkit-slider-runnable-track {
+    background:linear-gradient(0deg,transparent 5px,#8d8e86 5px 6px,transparent 6px),
+               repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 8px) bottom/100% 4px no-repeat;
+    height:12px
+  }
+  & #timeline-scrubber::-webkit-slider-thumb {
+    background:var(--signal); box-shadow:none; border:0; border-radius:0; margin-top:-5px;
+    width:9px; height:20px; clip-path:polygon(0 0,100% 0,100% 22%,62% 38%,62% 100%,38% 100%,38% 38%,0 22%)
+  }
+  & #timeline-scrubber::-moz-range-thumb { width:3px; height:16px; background:var(--signal); border:0; border-radius:0; box-shadow:none }
+  @container tracks (min-width:565px) {
+    & .tlc-deck {
+      display:grid; flex:none; min-width:0; grid-template-columns:178px auto minmax(0,1fr) auto auto auto;
+      grid-template-rows:39px 38px; align-items:center; border-bottom:1px solid var(--line);
+      background:linear-gradient(90deg,var(--plate) 177px,var(--line) 177px 178px,transparent 178px)
+    }
+    & #tl-head { grid-column:2 / -1; grid-row:1; align-self:stretch; border-color:var(--line) }
+    & :is(.tl-transport,.tl-transport-actions,.tl-transport-position,.timeline-position) { display:contents }
+    & #time-readout {
+      grid-area:1 / 1; position:relative; display:block; line-height:39px; overflow:hidden; text-overflow:ellipsis;
+      font-size:14px; font-weight:500; color:#faf9f5; background:#1b1b19
+    }
+    & #time-readout::before {
+      content:""; position:absolute; width:5px; height:5px; left:9px; top:8px; border-radius:50%;
+      background:var(--signal); opacity:0
+    }
+    &:has(#btn-play[aria-pressed=true]) #time-readout::before { opacity:1 }
+    & .playback { grid-area:2 / 1 }
+    & .tl-key-navigation { grid-area:2 / 2 }
+    & #timeline-scrubber { grid-area:2 / 3; justify-self:center; width:calc(100% - 24px) }
+    & .playback-rate { grid-area:2 / 4; border-left:1px solid var(--line) }
+    & #timeline-unit { grid-area:2 / 5 }
+    & .tl-transport .chk { grid-area:2 / 6; margin-inline:4px 9px }
+    & .tl-transport select { border-radius:0 }
+  }
+}
+
+/* Aurora. A separate bottom bar brings transport into the middle of the dock. */
+:root[data-theme=aurora] #timeline {
+  & .tlc-sharp { display:none }
+  & #tl-head { padding:6px 12px; gap:8px }
+  & .tlc-icon { stroke-linejoin:round; stroke-linecap:round; stroke-width:1.95 }
+  & .tlc-icon path + path { fill:#b86782; stroke:currentColor; stroke-width:.6 }
+  & .playback .tlc-icon path + path { stroke:none }
+  & #tl-head button[aria-pressed=true] .tlc-icon path + path { fill:#ffd9ca; stroke:none }
+  & #timeline-title { font-size:13px; font-weight:600 }
+  & .tl-clip { gap:12px }
+  & .tl-anim, & .tl-controls, & .playback, & .tl-key-navigation {
+    background:#ffffffa8; border:1px solid #ffffffef; box-shadow:0 2px 6px #69577912;
+    padding:2px 3px; border-radius:28px
+  }
+  & .tl-controls { gap:3px }
+  & .tl-anim { padding-block:1px }
+  & #anim-select { text-align:center }
+  & :is(#tl-head,.tl-transport) button { border-radius:18px }
+  & #tl-head #btn-autokey[aria-pressed=true] { background:#ffe4d9; color:#81475e }
+  & #tl-head #btn-autokey[aria-pressed=true] path + path { fill:#aa405f }
+  & #tl-head :is(#btn-mode-dope,#btn-mode-graph)[aria-pressed=true] {
+    background:linear-gradient(120deg,#516480,#786083); color:white; box-shadow:0 2px 6px #5f4b7826
+  }
+  & .tl-transport {
+    order:1; padding:7px 12px; background:linear-gradient(100deg,#f1f7ff96,#fff7f4de 46%,#ffefe8b0);
+    border-top:1px solid #e4deeb
+  }
+  & .tl-transport select { border-radius:18px; border-color:#ffffffed; background-color:#ffffffad }
+  & .playback { gap:3px; padding:2px 6px }
+  & .playback #btn-play {
+    background:linear-gradient(155deg,#967da0 0%,#715072 44%,#535675);
+    box-shadow:0 3px 8px #56426547, inset 0 1px 3px #ffd6bfab, 0 0 0 2px #fffc
+  }
+  & .playback #btn-play:is(:hover,:focus-visible):enabled {
+    background:linear-gradient(150deg,#a1617b,#5e4579); color:white
+  }
+  & #time-readout { color:#533c68; font-weight:600; font-size:12px }
+  & #timeline-scrubber::-webkit-slider-runnable-track {
+    border-radius:3px; background:linear-gradient(90deg,#aebcdd 0%,#c9afcb 63%,#f0af9f); height:4px
+  }
+  & #timeline-scrubber::-webkit-slider-thumb {
+    border-radius:50%; background:radial-gradient(ellipse at 40% 15%,#ffdfd1,#c96c80 60%,#824e75);
+    box-shadow:0 2px 6px #714d7535; border:2px solid white; width:15px; height:15px; margin-top:-5.5px
+  }
+  & #chk-loop {
+    appearance:none; position:relative; width:27px; height:16px; border-radius:12px; border:1px solid var(--line);
+    background:var(--line); flex:none
+  }
+  & #chk-loop::before {
+    content:""; position:absolute; width:12px; height:12px; left:1px; top:1px;
+    border-radius:50%; background:white; box-shadow:0 1px 3px #3c395644
+  }
+  & #chk-loop:checked { background:#79638d; border-color:#79638d }
+  & #chk-loop:checked::before { left:12px }
+  @container tracks (min-width:700px) {
+    & .tl-transport {
+      display:grid; grid-template-columns:auto minmax(40px,1fr) auto minmax(min-content,1fr) auto auto;
+      column-gap:10px
+    }
+    & :is(.tl-transport-actions,.tl-transport-position) { display:contents }
+    & .timeline-position { grid-area:1 / 1 }
+    & #timeline-scrubber { grid-area:1 / 2; max-width:230px }
+    & .playback { grid-area:1 / 3 }
+    & .tl-key-navigation { grid-area:1 / 4; justify-self:end }
+    & .playback-rate { grid-area:1 / 5 }
+    & .tl-transport .chk { grid-area:1 / 6; padding-inline:0 }
+  }
+}
+
+/* Increase label density only when the spare space can accommodate translations. */
+:root:is([data-theme=atelier],[data-theme=aurora]) #timeline {
+  @container tracks (min-width:950px) {
+    & #tl-head :is(#btn-mode-dope,#btn-mode-graph,#btn-autokey) {
+      font-size:12px; padding-inline:10px; gap:6px
+    }
+  }
+  @container tracks (min-width:825px) and (max-width:949px) {
+    &:lang(zh) #tl-head #btn-autokey { font-size:12px; padding-inline:8px; gap:5px }
+  }
+  @container tracks (min-width:785px) and (max-width:949px) {
+    &:is(:lang(zh),:lang(ja),:lang(en)) #tl-head :is(#btn-mode-dope,#btn-mode-graph) {
+      font-size:12px; padding-inline:8px; gap:5px
+    }
+  }
+  @container tracks (max-width:1040px) {
+    & .tl-info { display:none }
+  }
+  @container tracks (max-width:949px) {
+    & #tl-head { padding-inline:7px }
+    & #time-readout { font-size:12px }
+    & .tl-transport .chk { font-size:11px }
+  }
+  @container tracks (max-width:699px) {
+    & .tl-transport { gap:4px; padding-inline:7px }
+    & .tl-transport-position { flex:1 1 180px; gap:5px }
+    & .tl-transport-actions { gap:4px }
+    & .tl-controls { gap:1px }
+    & .tl-clip { gap:5px }
+    & #tl-head .tb-sep { margin:0 }
+    & #tl-head button, & .tl-transport button { min-width:26px }
+    & .tl-anim button { min-width:21px }
+    & .tl-transport .chk { gap:3px; padding:0 }
+    & .playback { gap:0 }
+    & #playback-rate { width:63px }
+    & #time-readout { font-size:11px }
+    & #timeline-title { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+    & .timeline-position { gap:3px }
+  }
+  @container tracks (max-width:564px) {
+    & #tl-head { flex-wrap:wrap; gap:4px; padding-block:5px }
+    & .tl-controls { margin-left:auto }
+    & .tl-transport { flex-wrap:wrap; row-gap:5px }
+    & .tl-transport-actions, & .tl-transport-position { flex:1 1 100%; justify-content:space-between }
+    & .tl-transport-position #timeline-scrubber { order:0; flex:1 1 32px }
+    & .tl-transport-position { gap:7px; flex-wrap:nowrap }
+  }
+  @container tracks (max-width:359px) {
+    & .tl-transport-position { flex-wrap:wrap }
+    & .tl-transport-position #timeline-scrubber { order:1; flex-basis:100% }
+    & .tl-clip { flex:1 1 100% }
+    & #tl-head #timeline-title { display:flex; overflow:visible; position:static; clip-path:none; width:auto; height:auto }
+    & .tl-anim { margin-left:auto }
+    & .tl-controls { margin-inline:auto }
+    & .tl-transport-actions { gap:2px }
+    & .tl-transport .tl-key-navigation button { min-width:23px }
+    & .playback { padding-inline:1px }
+  }
+}
+:root[data-theme=aurora] #timeline {
+  @container tracks (max-width:625px) {
+    & #tl-head { padding-block:3px }
+    & .tl-transport { flex-wrap:wrap; padding-block:4px }
+    & .tl-transport-actions, & .tl-transport-position { flex:1 1 100%; justify-content:space-between }
+  }
+}
+@media (forced-colors:active) {
+  :root:is([data-theme=atelier],[data-theme=aurora]) #timeline {
+    & #chk-loop, & #timeline-scrubber { appearance:auto }
+    & #chk-loop::before { display:none }
+    & .playback #btn-play::before { background:ButtonText }
+    & #tl-head button[aria-pressed=true] { outline:1px solid Highlight }
+  }
+}

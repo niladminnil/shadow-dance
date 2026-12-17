@@ -296,3 +296,81 @@
 }
 #slice-tip-note { color: var(--slice-muted); }
 .slice-cursor.is-sampled { border-style: dashed; border-radius: 3px; }
+
+/* The artist's workspace uses the same contrast tokens as the color inspector. */
+.slice-mask { padding:0 }
+.slice-dialog { width:100%;height:100%;border:0;border-radius:0 }
+.slice-workspace { grid-template-columns:50px minmax(0,1fr) clamp(232px,23vw,294px) }
+.slice-sub { max-width:min(23vw,290px) }
+.slice-workspace .slice-modes {
+  display:flex;flex-flow:column nowrap;gap:4px;align-items:center;overflow-y:auto;
+  padding:10px 3px;background:var(--slice-panel);border-right:1px solid var(--slice-line)
+}
+.slice-modes button,.paint-views button,.paint-actions button,.paint-layer button,.paint-tips button,.paint-wheel button {
+  font:inherit;color:var(--slice-text);border:1px solid transparent;border-radius:6px;background:transparent;
+  cursor:pointer;box-sizing:border-box;min-width:0;padding:3px 5px;transition:background .1s
+}
+.slice-modes button { flex:none;display:grid;place-items:center;width:36px;height:36px }
+.slice-modes button:nth-child(4),.slice-modes button:nth-child(9) { margin-bottom:8px }
+.paint-wheel-dot { width:19px;height:19px;border-radius:50%;background:conic-gradient(#ee766e,#e5c65a,#5dbb76,#4cbcc3,#957dea,#ee766e);box-shadow:0 0 0 4px #ffffff1c }
+.paint-views,.paint-actions { display:flex;align-items:center;flex-wrap:wrap;gap:4px }
+.paint-views { gap:0;padding:3px;background:var(--slice-panel);border-radius:8px }
+.paint-views button { min-height:28px;padding:4px 9px }
+.paint-actions button { min-height:26px;min-width:25px;background:var(--slice-control);font-size:12px }
+.paint-actions button:disabled { opacity:.4;cursor:default }
+.slice-mask :is(.paint-actions,.paint-views,.slice-modes,.paint-layer,.paint-tips) button:hover:not(:disabled) {
+  background:color-mix(in srgb,var(--slice-text) 9%,var(--slice-control));color:var(--slice-text);border-color:var(--slice-line)
+}
+.slice-mask :is(.paint-actions,.paint-views,.slice-modes) button[aria-pressed=true],.paint-layer[data-selected=true] {
+  background:color-mix(in srgb,var(--slice-accent) 22%,var(--slice-panel));
+  color:var(--slice-text);border-color:var(--slice-accent)
+}
+.paint-presets,.paint-inspector {
+  display:grid;gap:8px;min-width:0;border-bottom:1px solid var(--slice-line);padding:0 0 10px;
+}
+.slice-color-panel { display:flex;flex-direction:column;gap:12px }
+.slice-color-panel>* { flex:none }
+.paint-presets h3,.paint-inspector h3 { display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap }
+.paint-presets h3 canvas { border-radius:5px;background:#25242e;width:48%;height:28px }
+.paint-tips { display:grid;grid-template-columns:repeat(4,1fr);gap:4px }
+.paint-tips button { background:#262833;border-color:#535463;padding:2px }
+.paint-tips canvas { display:block;width:100%;height:31px }
+.paint-tips button[aria-pressed=true]{border-color:var(--slice-accent);box-shadow:0 0 0 1px var(--slice-accent)}
+.paint-sensors { display:flex;gap:4px;flex-wrap:wrap;align-items:center;font-size:12px }
+.paint-sensors label { display:flex;align-items:center;gap:2px }
+.paint-sensors input[type=range] { width:62px }
+.paint-sensors input,.paint-props input { accent-color:var(--slice-accent) }
+.paint-layers { display:grid;gap:3px;max-height:148px;overflow:auto;min-width:0 }
+.paint-layer { display:flex;align-items:center;border-radius:6px;border:1px solid transparent;background:var(--slice-panel);min-width:0 }
+.paint-layer button { display:flex;align-items:center;gap:6px;text-align:left;font-size:12px;white-space:nowrap }
+.paint-layer button:first-child { flex:none;width:25px;justify-content:center }
+.paint-layer button:last-child { flex:1 }
+.paint-layer button span { text-overflow:ellipsis;overflow:hidden }
+.paint-layer canvas { flex:none;width:24px;height:24px;background:repeating-conic-gradient(#48505f 0 25%,#373d4a 0 50%) 0 0 / 8px 8px;border-radius:3px }
+.paint-props { display:flex;align-items:center;gap:6px;font-size:12px }
+.paint-props input[type=range] { min-width:45px;flex:1 }
+.paint-props output { width:32px;text-align:right }
+.paint-wheel {
+  z-index:1;position:absolute;width:200px;height:200px;border-radius:50%;
+  background:color-mix(in srgb,var(--slice-panel) 95%,transparent);border:1px solid var(--slice-line);
+  box-shadow:0 14px 45px #0004;backdrop-filter:blur(7px)
+}
+.paint-wheel button { position:absolute;top:50%;left:50%;width:32px;height:32px;margin:-16px;border:1px solid #ffffff6b;border-radius:50% }
+.paint-wheel button:hover { outline:2px solid var(--slice-focus);outline-offset:2px }
+.paint-wheel button:last-child { width:64px;height:64px;margin:-32px }
+#paint-mask-label { color:var(--slice-focus) }
+@media(max-width:800px) {
+  .slice-workspace { grid-template-columns:42px minmax(0,1fr) 228px }
+  .slice-head,.slice-toolbar,.slice-foot,.slice-options { padding:5px 8px }
+}
+@media(max-width:620px){
+  .slice-workspace { grid-template-columns:42px minmax(0,1fr);grid-template-rows:clamp(220px,52vh,440px) auto }
+  .slice-color-panel { grid-column:1/-1 }
+}
+
+/* Particle previews show the composited texture on two neutral surfaces. */
+.slice-mask.particle-paint .paint-views canvas {
+  display:block; width:100px; height:32px; border-radius:var(--radius,5px);
+}
+.slice-mask.particle-paint .paint-views { padding:0; overflow:hidden }
+.slice-mask.particle-paint .slice-dialog[inert] { cursor:progress }

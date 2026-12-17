@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import { retargetAnimation } from '../src/core/retarget.js'
+import { normalizeDoc, animationDuration } from '../src/core/spine.js'
+import { Skeleton } from '../src/core/skeleton.js'
+import { skelFixtures } from './skel-fixtures.mjs'
+import { exportSkel } from '../src/core/skel-write.js'
+import { parseSkel } from '../src/core/skel.js'
+
+const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-6,actual+' != '+expected)
+const source=normalizeDoc({
+  skeleton:{spine:'4.2.0',height:200},
+  bones:[{name:'root'},{name:'left',parent:'root',rotation:15,x:2,y:4,length:8}],
+  slots:[{name:'eye',bone:'left'}],
+  skins:[{name:'default',attachments:{eye:{open:{width:1,height:1}}}}],
+  events:{step:{int:5}},
+  animations:{wave:{bones:{
+    root:{translatex:[{value:0},{time:1,value:12}]},
+    left:{rotate:[{value:2},{time:1,value:65}],scale:[{x:1,y:1},{time:1,x:1.2,y:.7}],
+      shear:[{x:3,y:0},{time:1,x:4,y:12}],
+      translate:[{x:-3,y:2,curve:[.2,8,.72,5,.2,3,.72,4]},{time:1,x:-3,y:1}]}
+  },slots:{eye:{attachment:[{name:'open'},{time:1,name:null}]}},events:[{time:.5,name:'step',int:7}]}}})
+const target=normalizeDoc({
+  skeleton:{spine:'4.2.0',height:100},
+  bones:[{name:'root'},{name:'arm',parent:'root',rotation:45,x:11,y:16,length:16}],
+  slots:[{name:'eye',bone:'arm'}],
+  skins:[{name:'default',attachments:{eye:{open:{width:2,height:2}}}}],
+  events:{step:{int:0}},
+})
+const opts={animation:'wave',mapping:{left:'arm'}}
+const before=structuredClone([source,target])
+const {animation,report}=retargetAnimation(source,target,opts)
+assert.deepEqual(report.warnings,[])
+assert.deepEqual(report.mappings,[{from:'root',to:'root',scale:.5,axisDegrees:0},{from:'left',to:'arm',scale:2,axisDegrees:30}])
+assert.equal(report.keys,13)
+assert.equal(report.tracks,7)
+assert.equal(animation.bones.root.translatex.at(-1).value,6)
+assert.equal(animation.events[0].int,7)
+assert.equal(animation.slots.eye.attachment[1].name,null)
+assert.notEqual(animation.bones.arm.rotate,source.animations.wave.bones.left.rotate)
+assert.notEqual(animation.bones.arm.translate[0].curveAbsolute[0],source.animations.wave.bones.left.translate[0].curveAbsolute[0])
+function verify(doc,to,transfer,angle,factor) {
+  const src=new Skeleton(doc),dst=new Skeleton({...to,animations:{wave:transfer}})
+  const c=Math.cos(angle*Math.PI/180)*factor,s=Math.sin(angle*Math.PI/180)*factor
+  for(let n=0;n<=120;n++) {
+    for(const rig of [src,dst]) rig.applyAnimationAtTime('wave',n/120,false)
+    const a=src.bones[1].pose,b=dst.bones[1].pose
+    close(b.x-11,c*(a.x-2)-s*(a.y-4))
+    close(b.y-16,s*(a.x-2)+c*(a.y-4))
+    close(b.rotation-to.bones[1].rotation,a.rotation-15)
+    for(const p of ['scaleX','scaleY','shearX','shearY']) close(b[p],a[p])
+  }
+}
+verify(source,target,animation,30,2)
+const persisted=parseSkel(exportSkel({...target,animations:{wave:animation}})).doc
+verify(source,target,persisted.animations.wave,30,2)
+assert.deepEqual([source,target],before)
+
+const split=structuredClone(source), pair=split.animations.wave.bones.left
+delete pair.translate
+pair.translatex=[{time:0,value:1},{time:.5,value:4},{time:1,value:0}]
+pair.translatey=[{time:.25,value:0},{time:1,value:3}]
+verify(split,target,retargetAnimation(split,target,opts).animation,30,2)
+pair.translatex[0].curve='stepped'
+assert.throws(()=>retargetAnimation(split,target,opts),/非正交/)
+const ninety=structuredClone(target)
+ninety.bones[1].rotation=105
+verify(split,ninety,retargetAnimation(split,ninety,{...opts,scale:1.5}).animation,90,1.5)
+const conflict=structuredClone(source)
+conflict.animations.wave.bones.left.translate[0].curveAbsolute[1][0]=.3
+assert.throws(()=>retargetAnimation(conflict,target,opts),/控制点/)
+assert.throws(()=>retargetAnimation(source,target,{...opts,mapping:{left:'root'}}),/同一目标/)
+assert.throws(()=>retargetAnimation(source,target,{animation:'wave'}),/找不到目标骨骼/)
+assert.throws(()=>retargetAnimation(source,target,{...opts,scale:0}),/正数/)
+assert.throws(()=>retargetAnimation(source,target,{...opts,mapping:{missing:'arm'}}),/源骨骼不存在/)
+assert.throws(()=>retargetAnimation(source,target,{...opts,animation:'unknown'}),/源动作不存在/)
+const special=structuredClone(source)
+special.animations.wave.physics={wind:{reset:[{time:3}]}}
+assert.throws(()=>retargetAnimation(special,target,opts),/physics/)
+const partial=retargetAnimation(special,target,{...opts,allowPartial:true})
+assert.equal(partial.report.warnings.length,1)
+assert.equal(animationDuration(partial.animation),3)
+console.log('PASS retarget rest axes, relative length, 484 poses, curve handles, split channels, SKEL and strict loss checks')
+
+const [[,courier],[,lantern]]=skelFixtures()
+const mapping={'near-upper-arm':'outer-right-upper','near-forearm':'outer-right-lower','near-hand':'outer-right-tip',
+  torso:'bell',pelvis:'drift',head:'heart',antenna:'beacon',ribbon:'foil-left','far-upper-arm':'outer-left-upper'}
+const result=retargetAnimation(courier,lantern,{animation:'wave',mapping,allowPartial:true})
+assert.equal(result.report.mappings.length,9)
+assert.equal(result.report.warnings.length,2)
+const receiver=new Skeleton({...lantern,animations:{wave:result.animation}})
+for(let n=0;n<=120;n++) {
+  receiver.applyAnimationAtTime('wave',animationDuration(result.animation)*n/120)
+  assert.ok(receiver.bones.every(b=>[b.world.a,b.world.b,b.world.c,b.world.d,b.world.x,b.world.y].every(Number.isFinite)))
+}
+console.log('PASS CC0 paper-robot → tide-lantern',JSON.stringify(result.report))

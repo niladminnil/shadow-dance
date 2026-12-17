@@ -62,7 +62,7 @@ function pascalPadded(name) {
 }
 
 function luniBlock(name) {
-  const chars = [...String(name)]
+  const chars = String(name).split('')
   const data = [0, 0, 0, 0] // 长度占位
   const enc = []
   for (const ch of chars) {
@@ -97,6 +97,7 @@ export function encodePsd({ width, height, layers }) {
     const id = c.getContext('2d').createImageData(L.w, L.h)
     id.data.set(L.rgba)
     c.getContext('2d').putImageData(id, 0, 0)
+    cctx.globalAlpha=L.visible===false?0:(L.opacity??255)/255
     cctx.drawImage(c, L.x, L.y)
   }
   const compData = cctx.getImageData(0, 0, W, H).data
@@ -128,7 +129,7 @@ export function encodePsd({ width, height, layers }) {
     rec.push(255, 255, ...u32(lens[3])) // channel id -1
     rec.push(0x38, 0x42, 0x49, 0x4d) // '8BIM'
     rec.push(0x6e, 0x6f, 0x72, 0x6d) // 'norm'
-    rec.push(255, 0, 0, 0) // opacity, clipping, flags, filler
+    rec.push(L.opacity??255, 0, (L.visible===false?2:0)|(L.alphaLock?1:0), 0) // opacity, clipping, flags, filler
     const extra = []
     extra.push(...u32(0)) // mask
     extra.push(...u32(0)) // blending ranges
@@ -136,11 +137,12 @@ export function encodePsd({ width, height, layers }) {
     extra.push(...luniBlock(L.name))
     rec.push(...u32(extra.length), ...extra)
     records.push(rec)
-    for (const c of chans) for (const v of c) channelData.push(v)
+    channelData.push(...chans)
   }
   let recLen = 0
   for (const r of records) recLen += r.length
-  const layerInfoLen = 2 + recLen + channelData.length
+  const layerBytes=2+recLen+channelData.reduce((n,c)=>n+c.length,0)
+  const layerInfoLen=layerBytes+(layerBytes%2)
 
   const out = []
   out.push(0x38, 0x42, 0x50, 0x53) // 8BPS
@@ -150,10 +152,14 @@ export function encodePsd({ width, height, layers }) {
   out.push(...u32(0)) // image resources
   out.push(...u32(4 + layerInfoLen + 4))
   out.push(...u32(layerInfoLen))
-  out.push(...u16(layers.length))
+  // The fourth merged channel represents transparency, not a spot channel.
+  out.push(...u16(-layers.length))
   for (const r of records) for (const v of r) out.push(v)
-  for (const v of channelData) out.push(v)
-  out.push(...u32(0)) // global mask
-  for (const c of compRle) for (const v of c) out.push(v)
-  return new Uint8Array(out)
+  // The merged image has one compression id and one row-count table for all planes.
+  const parts=[out,...channelData,new Uint8Array(layerInfoLen-layerBytes),u32(0),u16(1),
+    ...compRle.map(c=>c.subarray(2,2+H*2)),...compRle.map(c=>c.subarray(2+H*2))]
+  const result=new Uint8Array(parts.reduce((n,p)=>n+p.length,0))
+  let offset=0
+  for(const p of parts){result.set(p,offset);offset+=p.length}
+  return result
 }

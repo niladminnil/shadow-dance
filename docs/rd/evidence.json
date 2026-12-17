@@ -1,0 +1,2681 @@
+{
+  "date": "2026-12-17",
+  "baseline": "6a7a93b",
+  "app": "bd1cf8f",
+  "pose": [
+    {
+      "engine": "shadow",
+      "clip": "walk",
+      "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+      "node": "v24.24.0",
+      "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+      "loadMedianMs": 0.4434,
+      "frames": 73,
+      "bones": 21,
+      "warmups": 20,
+      "plays": 100,
+      "maxTranslation": 0,
+      "maxAxis": 0,
+      "p50us": 5.7,
+      "p95us": 6.8,
+      "cpuMs": 94,
+      "rssMiB": 61.9
+    },
+    {
+      "engine": "rigby",
+      "clip": "walk",
+      "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+      "node": "v24.24.0",
+      "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+      "loadMedianMs": 0.5077,
+      "frames": 73,
+      "bones": 21,
+      "warmups": 20,
+      "plays": 100,
+      "maxTranslation": 0,
+      "maxAxis": 0,
+      "p50us": 3.7,
+      "p95us": 5.5,
+      "cpuMs": 109,
+      "rssMiB": 64.09
+    },
+    {
+      "engine": "bone",
+      "clip": "walk",
+      "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+      "node": "v24.24.0",
+      "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+      "loadMedianMs": 0.6994,
+      "frames": 73,
+      "bones": 21,
+      "warmups": 20,
+      "plays": 100,
+      "maxTranslation": 1.092548221848233e-05,
+      "maxAxis": 1.3983014247875847e-07,
+      "p50us": 3.9,
+      "p95us": 4.8,
+      "cpuMs": 62,
+      "rssMiB": 137.6
+    },
+    {
+      "engine": "openbone",
+      "clip": "walk",
+      "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+      "node": "v24.24.0",
+      "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+      "loadMedianMs": 0.5236,
+      "frames": 73,
+      "bones": 21,
+      "warmups": 20,
+      "plays": 100,
+      "maxTranslation": 2.842170943040401e-14,
+      "maxAxis": 4.371503159461554e-16,
+      "p50us": 11.1,
+      "p95us": 19.2,
+      "cpuMs": 125,
+      "rssMiB": 176.97
+    },
+    {
+      "engine": "spine42",
+      "clip": "walk",
+      "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+      "node": "v24.24.0",
+      "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+      "loadMedianMs": 0.5116,
+      "frames": 73,
+      "bones": 21,
+      "warmups": 20,
+      "plays": 100,
+      "maxTranslation": 1.1590845240050385e-05,
+      "maxAxis": 2.6857070928310023e-07,
+      "p50us": 4.1,
+      "p95us": 4.7,
+      "cpuMs": 32,
+      "rssMiB": 67.9
+    }
+  ],
+  "rounds": {
+    "base": [
+      {
+        "pose": {
+          "engine": "shadow",
+          "clip": "walk",
+          "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+          "node": "v24.24.0",
+          "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+          "loadMedianMs": 0.5391,
+          "frames": 73,
+          "bones": 21,
+          "warmups": 20,
+          "plays": 100,
+          "maxTranslation": 0,
+          "maxAxis": 0,
+          "p50us": 34.2,
+          "p95us": 62.4,
+          "cpuMs": 297,
+          "rssMiB": 61.91
+        },
+        "history": {
+          "bones": 1001,
+          "keys": 60000,
+          "edits": 30,
+          "editsMs": 441,
+          "retainedMiB": 6.37,
+          "forkMs": 45,
+          "forkAdditionalMiB": 5.97,
+          "play240ms": 434
+        }
+      },
+      {
+        "pose": {
+          "engine": "shadow",
+          "clip": "walk",
+          "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+          "node": "v24.24.0",
+          "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+          "loadMedianMs": 0.489,
+          "frames": 73,
+          "bones": 21,
+          "warmups": 20,
+          "plays": 100,
+          "maxTranslation": 0,
+          "maxAxis": 0,
+          "p50us": 34.5,
+          "p95us": 52.3,
+          "cpuMs": 281,
+          "rssMiB": 62.78
+        },
+        "history": {
+          "bones": 1001,
+          "keys": 60000,
+          "edits": 30,
+          "editsMs": 472,
+          "retainedMiB": 6.37,
+          "forkMs": 43,
+          "forkAdditionalMiB": 5.97,
+          "play240ms": 423
+        }
+      },
+      {
+        "pose": {
+          "engine": "shadow",
+          "clip": "walk",
+          "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+          "node": "v24.24.0",
+          "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+          "loadMedianMs": 0.4424,
+          "frames": 73,
+          "bones": 21,
+          "warmups": 20,
+          "plays": 100,
+          "maxTranslation": 0,
+          "maxAxis": 0,
+          "p50us": 35,
+          "p95us": 52.2,
+          "cpuMs": 297,
+          "rssMiB": 62.15
+        },
+        "history": {
+          "bones": 1001,
+          "keys": 60000,
+          "edits": 30,
+          "editsMs": 434,
+          "retainedMiB": 6.37,
+          "forkMs": 42,
+          "forkAdditionalMiB": 5.97,
+          "play240ms": 427
+        }
+      },
+      {
+        "pose": {
+          "engine": "shadow",
+          "clip": "walk",
+          "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+          "node": "v24.24.0",
+          "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+          "loadMedianMs": 0.463,
+          "frames": 73,
+          "bones": 21,
+          "warmups": 20,
+          "plays": 100,
+          "maxTranslation": 0,
+          "maxAxis": 0,
+          "p50us": 35.7,
+          "p95us": 66,
+          "cpuMs": 328,
+          "rssMiB": 62.14
+        },
+        "history": {
+          "bones": 1001,
+          "keys": 60000,
+          "edits": 30,
+          "editsMs": 506,
+          "retainedMiB": 6.37,
+          "forkMs": 42,
+          "forkAdditionalMiB": 5.97,
+          "play240ms": 453
+        }
+      },
+      {
+        "pose": {
+          "engine": "shadow",
+          "clip": "walk",
+          "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+          "node": "v24.24.0",
+          "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+          "loadMedianMs": 0.5267,
+          "frames": 73,
+          "bones": 21,
+          "warmups": 20,
+          "plays": 100,
+          "maxTranslation": 0,
+          "maxAxis": 0,
+          "p50us": 35.9,
+          "p95us": 58.4,
+          "cpuMs": 313,
+          "rssMiB": 62.45
+        },
+        "history": {
+          "bones": 1001,
+          "keys": 60000,
+          "edits": 30,
+          "editsMs": 519,
+          "retainedMiB": 6.37,
+          "forkMs": 46,
+          "forkAdditionalMiB": 5.97,
+          "play240ms": 447
+        }
+      }
+    ],
+    "after": [
+      {
+        "pose": {
+          "engine": "shadow",
+          "clip": "walk",
+          "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+          "node": "v24.24.0",
+          "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+          "loadMedianMs": 0.4417,
+          "frames": 73,
+          "bones": 21,
+          "warmups": 20,
+          "plays": 100,
+          "maxTranslation": 0,
+          "maxAxis": 0,
+          "p50us": 5.6,
+          "p95us": 6.8,
+          "cpuMs": 78,
+          "rssMiB": 61.94
+        },
+        "history": {
+          "bones": 1001,
+          "keys": 60000,
+          "edits": 30,
+          "editsMs": 441,
+          "retainedMiB": 6.37,
+          "forkMs": 38,
+          "forkAdditionalMiB": 5.92,
+          "play240ms": 82
+        }
+      },
+      {
+        "pose": {
+          "engine": "shadow",
+          "clip": "walk",
+          "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+          "node": "v24.24.0",
+          "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+          "loadMedianMs": 0.4455,
+          "frames": 73,
+          "bones": 21,
+          "warmups": 20,
+          "plays": 100,
+          "maxTranslation": 0,
+          "maxAxis": 0,
+          "p50us": 5.7,
+          "p95us": 7.1,
+          "cpuMs": 78,
+          "rssMiB": 62.24
+        },
+        "history": {
+          "bones": 1001,
+          "keys": 60000,
+          "edits": 30,
+          "editsMs": 442,
+          "retainedMiB": 6.37,
+          "forkMs": 38,
+          "forkAdditionalMiB": 5.92,
+          "play240ms": 81
+        }
+      },
+      {
+        "pose": {
+          "engine": "shadow",
+          "clip": "walk",
+          "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+          "node": "v24.24.0",
+          "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+          "loadMedianMs": 0.4736,
+          "frames": 73,
+          "bones": 21,
+          "warmups": 20,
+          "plays": 100,
+          "maxTranslation": 0,
+          "maxAxis": 0,
+          "p50us": 6.2,
+          "p95us": 8.5,
+          "cpuMs": 109,
+          "rssMiB": 62.59
+        },
+        "history": {
+          "bones": 1001,
+          "keys": 60000,
+          "edits": 30,
+          "editsMs": 498,
+          "retainedMiB": 6.37,
+          "forkMs": 38,
+          "forkAdditionalMiB": 5.91,
+          "play240ms": 86
+        }
+      },
+      {
+        "pose": {
+          "engine": "shadow",
+          "clip": "walk",
+          "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+          "node": "v24.24.0",
+          "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+          "loadMedianMs": 0.4336,
+          "frames": 73,
+          "bones": 21,
+          "warmups": 20,
+          "plays": 100,
+          "maxTranslation": 0,
+          "maxAxis": 0,
+          "p50us": 5.7,
+          "p95us": 7.1,
+          "cpuMs": 78,
+          "rssMiB": 61.88
+        },
+        "history": {
+          "bones": 1001,
+          "keys": 60000,
+          "edits": 30,
+          "editsMs": 442,
+          "retainedMiB": 6.37,
+          "forkMs": 39,
+          "forkAdditionalMiB": 5.92,
+          "play240ms": 81
+        }
+      },
+      {
+        "pose": {
+          "engine": "shadow",
+          "clip": "walk",
+          "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+          "node": "v24.24.0",
+          "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+          "loadMedianMs": 0.43,
+          "frames": 73,
+          "bones": 21,
+          "warmups": 20,
+          "plays": 100,
+          "maxTranslation": 0,
+          "maxAxis": 0,
+          "p50us": 5.7,
+          "p95us": 6.9,
+          "cpuMs": 78,
+          "rssMiB": 62.21
+        },
+        "history": {
+          "bones": 1001,
+          "keys": 60000,
+          "edits": 30,
+          "editsMs": 440,
+          "retainedMiB": 6.37,
+          "forkMs": 38,
+          "forkAdditionalMiB": 5.92,
+          "play240ms": 84
+        }
+      }
+    ]
+  },
+  "projectOrder": [
+    "base1",
+    "after1",
+    "after2",
+    "base2",
+    "base3",
+    "after3"
+  ],
+  "projects": {
+    "base": [
+      {
+        "bones": 1001,
+        "keys": 60000,
+        "images": 8,
+        "jsHeapSamplesMiB": [
+          69,
+          90,
+          17,
+          22,
+          23,
+          72
+        ],
+        "sample120ms": 299,
+        "first": {
+          "bytes": 80802299,
+          "ms": 7503,
+          "written": 19,
+          "reused": 0
+        },
+        "second": {
+          "bytes": 2110417,
+          "ms": 178,
+          "written": 1,
+          "reused": 18
+        },
+        "unchanged": {
+          "bytes": 0,
+          "ms": 105,
+          "written": 0,
+          "reused": 19
+        },
+        "reopenMs": 1114,
+        "oldAngle": 1,
+        "imagesLoaded": 8,
+        "aborted": true,
+        "revisions": 3,
+        "integrity": true,
+        "refsRejected": true,
+        "recovered": true
+      },
+      {
+        "bones": 1001,
+        "keys": 60000,
+        "images": 8,
+        "jsHeapSamplesMiB": [
+          69,
+          90,
+          17,
+          22,
+          23,
+          72
+        ],
+        "sample120ms": 270,
+        "first": {
+          "bytes": 80802299,
+          "ms": 6910,
+          "written": 19,
+          "reused": 0
+        },
+        "second": {
+          "bytes": 2110417,
+          "ms": 171,
+          "written": 1,
+          "reused": 18
+        },
+        "unchanged": {
+          "bytes": 0,
+          "ms": 96,
+          "written": 0,
+          "reused": 19
+        },
+        "reopenMs": 1087,
+        "oldAngle": 1,
+        "imagesLoaded": 8,
+        "aborted": true,
+        "revisions": 3,
+        "integrity": true,
+        "refsRejected": true,
+        "recovered": true
+      },
+      {
+        "bones": 1001,
+        "keys": 60000,
+        "images": 8,
+        "jsHeapSamplesMiB": [
+          69,
+          90,
+          17,
+          21,
+          23,
+          19
+        ],
+        "sample120ms": 281,
+        "first": {
+          "bytes": 80802299,
+          "ms": 7894,
+          "written": 19,
+          "reused": 0
+        },
+        "second": {
+          "bytes": 2110417,
+          "ms": 194,
+          "written": 1,
+          "reused": 18
+        },
+        "unchanged": {
+          "bytes": 0,
+          "ms": 97,
+          "written": 0,
+          "reused": 19
+        },
+        "reopenMs": 1103,
+        "oldAngle": 1,
+        "imagesLoaded": 8,
+        "aborted": true,
+        "revisions": 3,
+        "integrity": true,
+        "refsRejected": true,
+        "recovered": true
+      }
+    ],
+    "after": [
+      {
+        "bones": 1001,
+        "keys": 60000,
+        "images": 8,
+        "jsHeapSamplesMiB": [
+          69,
+          90,
+          17,
+          22,
+          18,
+          67
+        ],
+        "sample120ms": 92,
+        "first": {
+          "bytes": 80802299,
+          "ms": 7548,
+          "written": 19,
+          "reused": 0
+        },
+        "second": {
+          "bytes": 2110417,
+          "ms": 171,
+          "written": 1,
+          "reused": 18
+        },
+        "unchanged": {
+          "bytes": 0,
+          "ms": 94,
+          "written": 0,
+          "reused": 19
+        },
+        "reopenMs": 1030,
+        "oldAngle": 1,
+        "imagesLoaded": 8,
+        "aborted": true,
+        "revisions": 3,
+        "integrity": true,
+        "refsRejected": true,
+        "recovered": true
+      },
+      {
+        "bones": 1001,
+        "keys": 60000,
+        "images": 8,
+        "jsHeapSamplesMiB": [
+          69,
+          90,
+          17,
+          22,
+          19,
+          67
+        ],
+        "sample120ms": 91,
+        "first": {
+          "bytes": 80802299,
+          "ms": 7532,
+          "written": 19,
+          "reused": 0
+        },
+        "second": {
+          "bytes": 2110417,
+          "ms": 171,
+          "written": 1,
+          "reused": 18
+        },
+        "unchanged": {
+          "bytes": 0,
+          "ms": 96,
+          "written": 0,
+          "reused": 19
+        },
+        "reopenMs": 1048,
+        "oldAngle": 1,
+        "imagesLoaded": 8,
+        "aborted": true,
+        "revisions": 3,
+        "integrity": true,
+        "refsRejected": true,
+        "recovered": true
+      },
+      {
+        "bones": 1001,
+        "keys": 60000,
+        "images": 8,
+        "jsHeapSamplesMiB": [
+          70,
+          90,
+          17,
+          22,
+          102,
+          21
+        ],
+        "sample120ms": 103,
+        "first": {
+          "bytes": 80802299,
+          "ms": 7959,
+          "written": 19,
+          "reused": 0
+        },
+        "second": {
+          "bytes": 2110417,
+          "ms": 237,
+          "written": 1,
+          "reused": 18
+        },
+        "unchanged": {
+          "bytes": 0,
+          "ms": 146,
+          "written": 0,
+          "reused": 19
+        },
+        "reopenMs": 1265,
+        "oldAngle": 1,
+        "imagesLoaded": 8,
+        "aborted": true,
+        "revisions": 3,
+        "integrity": true,
+        "refsRejected": true,
+        "recovered": true
+      }
+    ]
+  },
+  "spine43": {
+    "surfaceJson": {
+      "slots": 491477,
+      "orders": 12993,
+      "orderErrors": 0,
+      "colors": 3440339,
+      "maxColor": 1.878111469788557e-06,
+      "meshes": 67936,
+      "coordinates": 2250288,
+      "meshErrors": 0,
+      "maxVertex": 0.001708984375,
+      "worstColor": "diamond-pro.json / appear / 2.1500000953674316 / upper-side-gradient / r",
+      "worstVertex": "sack-pro.json / cape-follow-example / 1.7000000476837158 / sack / 70",
+      "worstOrder": ""
+    },
+    "surfaceSkel": {
+      "slots": 491477,
+      "orders": 12993,
+      "orderErrors": 0,
+      "colors": 3440339,
+      "maxColor": 1.7524712420113886e-06,
+      "meshes": 67935,
+      "coordinates": 2250282,
+      "meshErrors": 0,
+      "maxVertex": 0.0009765625,
+      "worstColor": "diamond-pro.json / appear / 1.6483334302902222 / upper-side-gradient / b",
+      "worstVertex": "6-arcs-pro.json / arcs / 4.061110973358154 / tail / 22",
+      "worstOrder": ""
+    },
+    "pairs": 44,
+    "actions": 213,
+    "exportJson": {
+      "poses": 12993,
+      "bones": 427183,
+      "components": 2563098,
+      "overPoint01": 0,
+      "maxTranslation": 0,
+      "maxAxis": 0,
+      "worstTranslation": "",
+      "worstAxis": ""
+    },
+    "exportSkel": {
+      "poses": 12993,
+      "bones": 427183,
+      "components": 2563098,
+      "overPoint01": 0,
+      "maxTranslation": 0,
+      "maxAxis": 0,
+      "worstTranslation": "",
+      "worstAxis": ""
+    },
+    "previewJson": {
+      "poses": 12993,
+      "bones": 427183,
+      "components": 2563098,
+      "overPoint01": 0,
+      "maxTranslation": 0.004636580974818116,
+      "maxAxis": 1.931314077729951e-05,
+      "worstTranslation": "2-the-12-principles-ess.json / basketball / 21.55555534362793 / platform / worldY",
+      "worstAxis": "tank-pro.json / shoot / 0.30222225189208984 / smoke2 / a"
+    },
+    "previewSkel": {
+      "poses": 12993,
+      "bones": 427183,
+      "components": 2563098,
+      "overPoint01": 0,
+      "maxTranslation": 0.0028294005872453454,
+      "maxAxis": 9.33123709709327e-06,
+      "worstTranslation": "2-the-12-principles-ess.json / basketball / 21.55555534362793 / platform / worldY",
+      "worstAxis": "5-squash-and-stretch-ess.json / speedy / 4.116666793823242 / left hand / b"
+    },
+    "physics": {
+      "poses": 840,
+      "bones": 1680,
+      "components": 10080,
+      "overPoint01": 0,
+      "maxTranslation": 2.220446049250313e-15,
+      "maxAxis": 1.2383647513512785e-07,
+      "worstTranslation": "test 3 fps 120 frame 90 / b / worldY",
+      "worstAxis": "test 1 fps 30 frame 10 / b / c"
+    }
+  },
+  "skelWriter": {
+    "42": {
+      "fixtures": 3,
+      "clips": 7,
+      "poses": 858,
+      "matrices": 20169,
+      "vertices": 76680,
+      "events": 2,
+      "maxError": 0.00010013967867905649
+    },
+    "43": {
+      "fixtures": 6,
+      "clips": 12,
+      "poses": 1163,
+      "matrices": 21511,
+      "vertices": 79116,
+      "events": 4,
+      "maxError": 0.00010013967867905649
+    }
+  },
+  "edits": {
+    "first": 1,
+    "count": 200,
+    "steps": 250,
+    "reopens": 4800,
+    "forks": 3000,
+    "ms": 11532
+  },
+  "godot": {
+    "bone_matrices": 567,
+    "bones": 21,
+    "captures": [
+      {
+        "alpha_samples": 18207,
+        "clip": "idle",
+        "png": "render-001.png",
+        "rgba_sha256": "03a9b3d91625f377b51a9b8efdabc94d0e9bae617e7935e1dfbb886dbed6bfea",
+        "skin": "default",
+        "time": 0.0
+      },
+      {
+        "alpha_samples": 18350,
+        "clip": "idle",
+        "png": "render-002.png",
+        "rgba_sha256": "624a86c9ea1dfa35bd8d826b5db321dc29321bccada5f7825e69ccacea1ced7e",
+        "skin": "default",
+        "time": 1.2
+      },
+      {
+        "alpha_samples": 18220,
+        "clip": "idle",
+        "png": "render-003.png",
+        "rgba_sha256": "f57d01b79e09fb9d92dfa3596ee5ee02c9fc7a332cd4ac11b0db1ab5df20e475",
+        "skin": "default",
+        "time": 2.4
+      },
+      {
+        "alpha_samples": 17112,
+        "clip": "walk",
+        "png": "render-004.png",
+        "rgba_sha256": "520b1341a066206f0502ac2bc8b79378feb9164a6c52ad2be970ee16faa99db9",
+        "skin": "default",
+        "time": 0.0
+      },
+      {
+        "alpha_samples": 17616,
+        "clip": "walk",
+        "png": "render-005.png",
+        "rgba_sha256": "3e6368bb334577d0955ae659702bb60dacc20b08da67c4ec7465c478f9402789",
+        "skin": "default",
+        "time": 0.6
+      },
+      {
+        "alpha_samples": 17172,
+        "clip": "walk",
+        "png": "render-006.png",
+        "rgba_sha256": "5665689559eccdb3792d03655261f7ceff998c513d72690e45cc15c94d1c07ee",
+        "skin": "default",
+        "time": 1.2
+      },
+      {
+        "alpha_samples": 18188,
+        "clip": "wave",
+        "png": "render-007.png",
+        "rgba_sha256": "273dcbc2e34564fe1db196e92f2807aae457668da4d49d83f11af9a4698a5f51",
+        "skin": "default",
+        "time": 0.0
+      },
+      {
+        "alpha_samples": 18526,
+        "clip": "wave",
+        "png": "render-008.png",
+        "rgba_sha256": "8d87632d17f3d3199a568d5b13c9284da3cb67ef301d301cc0103cdcb9835cc1",
+        "skin": "default",
+        "time": 1.15
+      },
+      {
+        "alpha_samples": 18200,
+        "clip": "wave",
+        "png": "render-009.png",
+        "rgba_sha256": "2f28ce69df56daeca31776d8ffe395b74f841bb1448732a230673e0ff52e241e",
+        "skin": "default",
+        "time": 2.3
+      },
+      {
+        "alpha_samples": 18207,
+        "clip": "idle",
+        "png": "render-010.png",
+        "rgba_sha256": "33ef7e9d28bbe02ae6e9609d7d8d98169bb528470c2e283a23a9cc7e040028da",
+        "skin": "costume",
+        "time": 0.0
+      },
+      {
+        "alpha_samples": 18350,
+        "clip": "idle",
+        "png": "render-011.png",
+        "rgba_sha256": "9c4568754bc06618fd48fb4120a88947d623244d45cffff91e43d66330087a70",
+        "skin": "costume",
+        "time": 1.2
+      },
+      {
+        "alpha_samples": 18220,
+        "clip": "idle",
+        "png": "render-012.png",
+        "rgba_sha256": "e237ded77c1240571a213ebd923185184e12adb4b3458051d7dbe6802d3611c6",
+        "skin": "costume",
+        "time": 2.4
+      },
+      {
+        "alpha_samples": 17112,
+        "clip": "walk",
+        "png": "render-013.png",
+        "rgba_sha256": "520b1341a066206f0502ac2bc8b79378feb9164a6c52ad2be970ee16faa99db9",
+        "skin": "costume",
+        "time": 0.0
+      },
+      {
+        "alpha_samples": 17666,
+        "clip": "walk",
+        "png": "render-014.png",
+        "rgba_sha256": "8c9d1e481ded4928b577f8999d0589de39b1ce04f5078ee726e167f10fd88d32",
+        "skin": "costume",
+        "time": 0.6
+      },
+      {
+        "alpha_samples": 17172,
+        "clip": "walk",
+        "png": "render-015.png",
+        "rgba_sha256": "5665689559eccdb3792d03655261f7ceff998c513d72690e45cc15c94d1c07ee",
+        "skin": "costume",
+        "time": 1.2
+      },
+      {
+        "alpha_samples": 18188,
+        "clip": "wave",
+        "png": "render-016.png",
+        "rgba_sha256": "76c396703a3f2b952f2ba0e1d81791c2bde1eb3481377685905fca211134c7d1",
+        "skin": "costume",
+        "time": 0.0
+      },
+      {
+        "alpha_samples": 18526,
+        "clip": "wave",
+        "png": "render-017.png",
+        "rgba_sha256": "615d723b32264e68cb959e5301eb96582f61b4e3a50600fad28359738eaabe5f",
+        "skin": "costume",
+        "time": 1.15
+      },
+      {
+        "alpha_samples": 18200,
+        "clip": "wave",
+        "png": "render-018.png",
+        "rgba_sha256": "ac7daef555256f6dca576a65fb27d71c99b7329529ecf90cf9e096c24b81a9b3",
+        "skin": "costume",
+        "time": 2.3
+      },
+      {
+        "alpha_samples": 18207,
+        "clip": "idle",
+        "png": "render-019.png",
+        "rgba_sha256": "57dc6441adbf4d75aca620e0e3dddcfb09b78537cf3c1c98644b36e03f53e7d4",
+        "skin": "night",
+        "time": 0.0
+      },
+      {
+        "alpha_samples": 18350,
+        "clip": "idle",
+        "png": "render-020.png",
+        "rgba_sha256": "cd89f6a447fd7409113098f0959a95918997a967d6cf1447eaefd4582ac8a4f9",
+        "skin": "night",
+        "time": 1.2
+      },
+      {
+        "alpha_samples": 18220,
+        "clip": "idle",
+        "png": "render-021.png",
+        "rgba_sha256": "b3e75f096e6071a7d34b959435bf1a5f17d97519393506d404e8510bb79a2f08",
+        "skin": "night",
+        "time": 2.4
+      },
+      {
+        "alpha_samples": 17112,
+        "clip": "walk",
+        "png": "render-022.png",
+        "rgba_sha256": "3ce7b31c382cdf7172bdfd0999daa1ddde750e9d4f6ac19cfe25992e4075ded7",
+        "skin": "night",
+        "time": 0.0
+      },
+      {
+        "alpha_samples": 17616,
+        "clip": "walk",
+        "png": "render-023.png",
+        "rgba_sha256": "bf50d43dc98c12fad8aa3a80ce539778a95bacfb9eb17fabedf84ff647b7e6ca",
+        "skin": "night",
+        "time": 0.6
+      },
+      {
+        "alpha_samples": 17172,
+        "clip": "walk",
+        "png": "render-024.png",
+        "rgba_sha256": "1c1ba33edd6609041b3138753d8563169683976f436fe451bbfd60844b81527d",
+        "skin": "night",
+        "time": 1.2
+      },
+      {
+        "alpha_samples": 18188,
+        "clip": "wave",
+        "png": "render-025.png",
+        "rgba_sha256": "978545580df70991446e73ac1b900dfb69d15be2e30e54d776fa129e4c87bad8",
+        "skin": "night",
+        "time": 0.0
+      },
+      {
+        "alpha_samples": 18526,
+        "clip": "wave",
+        "png": "render-026.png",
+        "rgba_sha256": "a0472711e2918a7144ff39850e492209b386d51fc8c84d334b78e6486c38dc62",
+        "skin": "night",
+        "time": 1.15
+      },
+      {
+        "alpha_samples": 18200,
+        "clip": "wave",
+        "png": "render-027.png",
+        "rgba_sha256": "ce9cce3d143486f0a9d0ca1a9c637ccf10c2f1f979b381656f225700433df10e",
+        "skin": "night",
+        "time": 2.3
+      }
+    ],
+    "clips": 3,
+    "device": "Intel(R) UHD Graphics",
+    "driver": "Windows",
+    "engine": "4.5.1-stable (official)",
+    "errors": [],
+    "events": 12,
+    "max_delta": 4.57763671875e-05,
+    "mesh_probes": 18,
+    "ok": true,
+    "pixels": 484823,
+    "poses": 27,
+    "skins": 3,
+    "textures": 1
+  },
+  "psd": {
+    "layers": 64,
+    "bones": 1,
+    "importMs": 28.699999999254942,
+    "device": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A60) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "opaque": 50176,
+    "readback": {
+      "p50ms": 2,
+      "p95ms": 2.699999999254942,
+      "fps": 489.3964110907547
+    },
+    "heapMiB": 43.92699909210205,
+    "rig": {
+      "layers": 64,
+      "bones": 128,
+      "vertices": 896
+    },
+    "rigMs": 25.90000000037253,
+    "delta": 0,
+    "undo": 1,
+    "redo": 129,
+    "bytes": 33794
+  },
+  "runs": {
+    "baseline": {
+      "result": "71/71 通过，0 失败，0 跳过",
+      "checks": [
+        {
+          "name": "五语本地化词条和设置",
+          "ms": 116
+        },
+        {
+          "name": "骨骼皮肤、圆底锥形轮廓与方案库",
+          "ms": 16384
+        },
+        {
+          "name": "主题色板、时间轴和视口缓存",
+          "ms": 57
+        },
+        {
+          "name": "桌面外观持久化和多窗口同步",
+          "ms": 966
+        },
+        {
+          "name": "0.4.1 评估回归与对照",
+          "ms": 114
+        },
+        {
+          "name": "Spine 导出字段与姿态",
+          "ms": 86
+        },
+        {
+          "name": "参数、纠形、随动、状态机与合成",
+          "ms": 95
+        },
+        {
+          "name": "粒子、姿势库与可重复采样",
+          "ms": 102
+        },
+        {
+          "name": "大工程历史隔离与事务",
+          "ms": 146
+        },
+        {
+          "name": "Godot 骨骼包与输入校验",
+          "ms": 387
+        },
+        {
+          "name": "Unity 动作、网格与事件数据",
+          "ms": 1127
+        },
+        {
+          "name": "SDK、命令、校验与整轮撤销",
+          "ms": 114
+        },
+        {
+          "name": "Spriter 与 DragonBones 双向转换",
+          "ms": 67
+        },
+        {
+          "name": "Cubism 参数动作与表情",
+          "ms": 85
+        },
+        {
+          "name": "Cubism 模型资源和参数",
+          "ms": 117
+        },
+        {
+          "name": "Spine 4.3 二进制和数据交换",
+          "ms": 161
+        },
+        {
+          "name": "编辑器手柄、框选、批量偏移与撤销",
+          "ms": 72
+        },
+        {
+          "name": "Spine 旧版和紧凑图集",
+          "ms": 43
+        },
+        {
+          "name": "Spine 3.8 二进制边界和字节序",
+          "ms": 52
+        },
+        {
+          "name": "Spine 4.0–4.2 动画轨道二进制",
+          "ms": 48
+        },
+        {
+          "name": "Spine 皮肤组合与原生工程回存",
+          "ms": 83
+        },
+        {
+          "name": "Spine 单骨骼 IK",
+          "ms": 51
+        },
+        {
+          "name": "导出位置、取消和覆盖确认",
+          "ms": 50
+        },
+        {
+          "name": "动画预览倍率、循环与暂停",
+          "ms": 69
+        },
+        {
+          "name": "时间轴秒与帧的标尺换算",
+          "ms": 71
+        },
+        {
+          "name": "本地文件会话与工作区",
+          "ms": 295
+        },
+        {
+          "name": "饥荒二进制往返（时基/仿射/纹理）",
+          "ms": 83
+        },
+        {
+          "name": "饥荒分包（动作、外观、图集与缺项）",
+          "ms": 465
+        },
+        {
+          "name": "OSSA 原生项目（打开与保存快照）",
+          "ms": 109
+        },
+        {
+          "name": "核心回归（约束/删骨骼/撤销/导出）",
+          "ms": 73
+        },
+        {
+          "name": "纸盒信使 Spine 3.8/4.2 往返",
+          "ms": 68
+        },
+        {
+          "name": "潮汐灯笼 Spine 3.8/4.2 往返",
+          "ms": 77
+        },
+        {
+          "name": "内置 AI 工具定义/权限",
+          "ms": 47
+        },
+        {
+          "name": "图集打包（布局/UV/重映射）",
+          "ms": 44
+        },
+        {
+          "name": "运行时 SDK（淡入/队列/事件/绘制列表）",
+          "ms": 62
+        },
+        {
+          "name": "遗留风险（PSD 落点/约束缩放剪切）",
+          "ms": 57
+        },
+        {
+          "name": "网格权重工具（上限/拆分/锁）",
+          "ms": 43
+        },
+        {
+          "name": "拖入格式嗅探（魔数/扩展名/提示）",
+          "ms": 2043
+        },
+        {
+          "name": "DragonBones 导入（坐标/附件/动画/图集）",
+          "ms": 58
+        },
+        {
+          "name": "Spine 二进制 .skel（结构/图集/批量语料）",
+          "ms": 328
+        },
+        {
+          "name": "矢量格式（AI 容器/CDR 缩略图/PDF 过滤器）",
+          "ms": 842
+        },
+        {
+          "name": "AI PostScript（栈机/颜色/CTM/真样本 2019 路径）",
+          "ms": 340
+        },
+        {
+          "name": "KTEX DXT5 编码（块布局/alpha/颜色/非 4 倍尺寸）",
+          "ms": 57
+        },
+        {
+          "name": "ACO 色板（v1/v2 名称/CMYK）",
+          "ms": 45
+        },
+        {
+          "name": "Photoshop ABR 采样笔尖（版本、压缩、尺寸）",
+          "ms": 52
+        },
+        {
+          "name": "无头事务（预演/素材/撤销/切片）",
+          "ms": 502
+        },
+        {
+          "name": "无头 API（打开/查询/出帧）",
+          "ms": 143
+        },
+        {
+          "name": "切片编辑器（外扩→DST 六顶点→重开）",
+          "ms": 277
+        },
+        {
+          "name": "Spine 二进制端到端（解析→重开→出帧→预览比对）",
+          "ms": 386
+        },
+        {
+          "name": "AI 端到端（私有 PostScript→工程→出帧）",
+          "ms": 1514
+        },
+        {
+          "name": "AI 图像端到端（内嵌 PNG→四象限颜色）",
+          "ms": 529
+        },
+        {
+          "name": "AI 裁剪端到端（W→clipPath 区域）",
+          "ms": 495
+        },
+        {
+          "name": "AI 渐变端到端（sh→轴向渐变取色）",
+          "ms": 502
+        },
+        {
+          "name": "CDR 原生矢量（loda 0x9c40 / 旧版 0x1e）",
+          "ms": 77
+        },
+        {
+          "name": "CDR 端到端（形状样本→矢量→出帧）",
+          "ms": 666
+        },
+        {
+          "name": "CDR 分拆端到端（每对象一层→出帧）",
+          "ms": 626
+        },
+        {
+          "name": "图集打包端到端（导出→解压→重开→出帧）",
+          "ms": 220
+        },
+        {
+          "name": "双色染色（light/dark）",
+          "ms": 142
+        },
+        {
+          "name": "MCP 握手与工具调用",
+          "ms": 234
+        },
+        {
+          "name": "关闭本轮无头实例",
+          "ms": 152
+        },
+        {
+          "name": "主题选择器、语言、持久化与工程隔离",
+          "ms": 6965
+        },
+        {
+          "name": "工作区切换、选骨、拖动、打帧与撤销",
+          "ms": 3309
+        },
+        {
+          "name": "目录素材回存、图集和缩略图",
+          "ms": 1415
+        },
+        {
+          "name": "骨骼外观、粒子和姿势实操、烘焙与离线播放",
+          "ms": 3942
+        },
+        {
+          "name": "目录增量、校验和分块恢复",
+          "ms": 1313
+        },
+        {
+          "name": "节点、布料、画稿、音轨与遮罩",
+          "ms": 4007
+        },
+        {
+          "name": "Cubism 资源、参数与渲染",
+          "ms": 2216
+        },
+        {
+          "name": "浏览器初始姿态、自动帧与连续拖动",
+          "ms": 2475
+        },
+        {
+          "name": "浏览器 WebGL 与制作面板",
+          "ms": 4943
+        },
+        {
+          "name": "浏览器多实体、烘焙和皮肤差异",
+          "ms": 2038
+        },
+        {
+          "name": "断网 HTML 交互播放",
+          "ms": 3150
+        }
+      ]
+    },
+    "integrated": {
+      "result": "81/81 通过，0 失败，0 跳过",
+      "checks": [
+        {
+          "name": "五语本地化词条和设置",
+          "ms": 76
+        },
+        {
+          "name": "骨骼皮肤、圆底锥形轮廓与方案库",
+          "ms": 5682
+        },
+        {
+          "name": "主题色板、时间轴和视口缓存",
+          "ms": 65
+        },
+        {
+          "name": "桌面外观持久化和多窗口同步",
+          "ms": 810
+        },
+        {
+          "name": "0.4.1 评估回归与对照",
+          "ms": 115
+        },
+        {
+          "name": "Spine 4.2 / 4.3 SKEL 写出与边界拒绝",
+          "ms": 117
+        },
+        {
+          "name": "Spine 导出字段与姿态",
+          "ms": 88
+        },
+        {
+          "name": "跨角色动作重定向",
+          "ms": 93
+        },
+        {
+          "name": "线性关键帧区间优化",
+          "ms": 161
+        },
+        {
+          "name": "人体关键点、足部接触和简化",
+          "ms": 82
+        },
+        {
+          "name": "参数、纠形、随动、状态机与合成",
+          "ms": 98
+        },
+        {
+          "name": "粒子、姿势库与可重复采样",
+          "ms": 106
+        },
+        {
+          "name": "随机编辑、回退分支与恢复一致性",
+          "ms": 380
+        },
+        {
+          "name": "大工程历史隔离与事务",
+          "ms": 139
+        },
+        {
+          "name": "Godot IK、弹簧及采样回退",
+          "ms": 8361
+        },
+        {
+          "name": "Godot 骨骼包与输入校验",
+          "ms": 311
+        },
+        {
+          "name": "Unity 动作、网格与事件数据",
+          "ms": 2788
+        },
+        {
+          "name": "SDK、命令、校验与整轮撤销",
+          "ms": 131
+        },
+        {
+          "name": "Spriter 与 DragonBones 双向转换",
+          "ms": 69
+        },
+        {
+          "name": "Cubism 参数动作与表情",
+          "ms": 87
+        },
+        {
+          "name": "Cubism 模型资源和参数",
+          "ms": 114
+        },
+        {
+          "name": "Spine 4.3 二进制和数据交换",
+          "ms": 183
+        },
+        {
+          "name": "编辑器手柄、框选、批量偏移与撤销",
+          "ms": 76
+        },
+        {
+          "name": "Spine 旧版和紧凑图集",
+          "ms": 45
+        },
+        {
+          "name": "Spine 3.8 二进制边界和字节序",
+          "ms": 47
+        },
+        {
+          "name": "Spine 4.0–4.2 动画轨道二进制",
+          "ms": 45
+        },
+        {
+          "name": "Spine 皮肤组合与原生工程回存",
+          "ms": 88
+        },
+        {
+          "name": "Spine 单骨骼 IK",
+          "ms": 60
+        },
+        {
+          "name": "导出位置、取消和覆盖确认",
+          "ms": 51
+        },
+        {
+          "name": "动画预览倍率、循环与暂停",
+          "ms": 66
+        },
+        {
+          "name": "时间轴秒与帧的标尺换算",
+          "ms": 69
+        },
+        {
+          "name": "本地文件会话与工作区",
+          "ms": 282
+        },
+        {
+          "name": "饥荒二进制往返（时基/仿射/纹理）",
+          "ms": 77
+        },
+        {
+          "name": "饥荒分包（动作、外观、图集与缺项）",
+          "ms": 477
+        },
+        {
+          "name": "OSSA 原生项目（打开与保存快照）",
+          "ms": 113
+        },
+        {
+          "name": "核心回归（约束/删骨骼/撤销/导出）",
+          "ms": 72
+        },
+        {
+          "name": "纸盒信使 Spine 3.8/4.2 往返",
+          "ms": 69
+        },
+        {
+          "name": "潮汐灯笼 Spine 3.8/4.2 往返",
+          "ms": 73
+        },
+        {
+          "name": "内置 AI 工具定义/权限",
+          "ms": 47
+        },
+        {
+          "name": "图集打包（布局/UV/重映射）",
+          "ms": 45
+        },
+        {
+          "name": "运行时 SDK（淡入/队列/事件/绘制列表）",
+          "ms": 77
+        },
+        {
+          "name": "遗留风险（PSD 落点/约束缩放剪切）",
+          "ms": 71
+        },
+        {
+          "name": "网格权重工具（上限/拆分/锁）",
+          "ms": 43
+        },
+        {
+          "name": "拖入格式嗅探（魔数/扩展名/提示）",
+          "ms": 1802
+        },
+        {
+          "name": "DragonBones 导入（坐标/附件/动画/图集）",
+          "ms": 60
+        },
+        {
+          "name": "Spine 二进制 .skel（结构/图集/批量语料）",
+          "ms": 145
+        },
+        {
+          "name": "矢量格式（AI 容器/CDR 缩略图/PDF 过滤器）",
+          "ms": 840
+        },
+        {
+          "name": "AI PostScript（栈机/颜色/CTM/真样本 2019 路径）",
+          "ms": 351
+        },
+        {
+          "name": "KTEX DXT5 编码（块布局/alpha/颜色/非 4 倍尺寸）",
+          "ms": 58
+        },
+        {
+          "name": "ACO 色板（v1/v2 名称/CMYK）",
+          "ms": 46
+        },
+        {
+          "name": "Photoshop ABR 采样笔尖（版本、压缩、尺寸）",
+          "ms": 50
+        },
+        {
+          "name": "脚本验帧、修复分支与单步回滚",
+          "ms": 275
+        },
+        {
+          "name": "无头事务（预演/素材/撤销/切片）",
+          "ms": 480
+        },
+        {
+          "name": "无头 API（打开/查询/出帧）",
+          "ms": 145
+        },
+        {
+          "name": "切片编辑器（外扩→DST 六顶点→重开）",
+          "ms": 279
+        },
+        {
+          "name": "SKEL 写出、重载与像素一致性",
+          "ms": 2561
+        },
+        {
+          "name": "Spine 二进制端到端（解析→重开→出帧→预览比对）",
+          "ms": 405
+        },
+        {
+          "name": "AI 端到端（私有 PostScript→工程→出帧）",
+          "ms": 1324
+        },
+        {
+          "name": "AI 图像端到端（内嵌 PNG→四象限颜色）",
+          "ms": 525
+        },
+        {
+          "name": "AI 裁剪端到端（W→clipPath 区域）",
+          "ms": 544
+        },
+        {
+          "name": "AI 渐变端到端（sh→轴向渐变取色）",
+          "ms": 543
+        },
+        {
+          "name": "CDR 原生矢量（loda 0x9c40 / 旧版 0x1e）",
+          "ms": 102
+        },
+        {
+          "name": "CDR 端到端（形状样本→矢量→出帧）",
+          "ms": 720
+        },
+        {
+          "name": "CDR 分拆端到端（每对象一层→出帧）",
+          "ms": 699
+        },
+        {
+          "name": "图集打包端到端（导出→解压→重开→出帧）",
+          "ms": 245
+        },
+        {
+          "name": "双色染色（light/dark）",
+          "ms": 140
+        },
+        {
+          "name": "MCP 握手与工具调用",
+          "ms": 214
+        },
+        {
+          "name": "关闭本轮无头实例",
+          "ms": 167
+        },
+        {
+          "name": "主题选择器、语言、持久化与工程隔离",
+          "ms": 7174
+        },
+        {
+          "name": "工作区切换、选骨、拖动、打帧与撤销",
+          "ms": 4246
+        },
+        {
+          "name": "目录素材回存、图集和缩略图",
+          "ms": 1761
+        },
+        {
+          "name": "骨骼外观、粒子和姿势实操、烘焙与离线播放",
+          "ms": 4812
+        },
+        {
+          "name": "目录增量、校验和分块恢复",
+          "ms": 1505
+        },
+        {
+          "name": "动作捕捉预览、落帧与回退",
+          "ms": 1825
+        },
+        {
+          "name": "PSD 自动绑骨、网格与像素对照",
+          "ms": 1618
+        },
+        {
+          "name": "节点、布料、画稿、音轨与遮罩",
+          "ms": 3957
+        },
+        {
+          "name": "Cubism 资源、参数与渲染",
+          "ms": 2380
+        },
+        {
+          "name": "浏览器初始姿态、自动帧与连续拖动",
+          "ms": 2481
+        },
+        {
+          "name": "浏览器 WebGL 与制作面板",
+          "ms": 4985
+        },
+        {
+          "name": "浏览器多实体、烘焙和皮肤差异",
+          "ms": 2126
+        },
+        {
+          "name": "断网 HTML 交互播放",
+          "ms": 3315
+        }
+      ]
+    },
+    "release": {
+      "result": "82/82 通过，0 失败，0 跳过",
+      "checks": [
+        {
+          "name": "五语本地化词条和设置",
+          "ms": 76
+        },
+        {
+          "name": "骨骼皮肤、圆底锥形轮廓与方案库",
+          "ms": 4286
+        },
+        {
+          "name": "主题色板、时间轴和视口缓存",
+          "ms": 58
+        },
+        {
+          "name": "桌面外观持久化和多窗口同步",
+          "ms": 901
+        },
+        {
+          "name": "0.4.1 评估回归与对照",
+          "ms": 123
+        },
+        {
+          "name": "Spine 4.2 / 4.3 SKEL 写出与边界拒绝",
+          "ms": 123
+        },
+        {
+          "name": "Spine 导出字段与姿态",
+          "ms": 87
+        },
+        {
+          "name": "跨角色动作重定向",
+          "ms": 93
+        },
+        {
+          "name": "线性关键帧区间优化",
+          "ms": 188
+        },
+        {
+          "name": "人体关键点、足部接触和简化",
+          "ms": 86
+        },
+        {
+          "name": "参数、纠形、随动、状态机与合成",
+          "ms": 116
+        },
+        {
+          "name": "粒子、姿势库与可重复采样",
+          "ms": 129
+        },
+        {
+          "name": "随机编辑、回退分支与恢复一致性",
+          "ms": 380
+        },
+        {
+          "name": "大工程历史隔离与事务",
+          "ms": 140
+        },
+        {
+          "name": "Godot IK、弹簧及采样回退",
+          "ms": 8003
+        },
+        {
+          "name": "Godot 骨骼包与输入校验",
+          "ms": 287
+        },
+        {
+          "name": "Unity 动作、网格与事件数据",
+          "ms": 2715
+        },
+        {
+          "name": "SDK、命令、校验与整轮撤销",
+          "ms": 129
+        },
+        {
+          "name": "Spriter 与 DragonBones 双向转换",
+          "ms": 69
+        },
+        {
+          "name": "Cubism 参数动作与表情",
+          "ms": 93
+        },
+        {
+          "name": "Cubism 模型资源和参数",
+          "ms": 125
+        },
+        {
+          "name": "Spine 4.3 二进制和数据交换",
+          "ms": 234
+        },
+        {
+          "name": "编辑器手柄、框选、批量偏移与撤销",
+          "ms": 88
+        },
+        {
+          "name": "Spine 旧版和紧凑图集",
+          "ms": 46
+        },
+        {
+          "name": "Spine 3.8 二进制边界和字节序",
+          "ms": 52
+        },
+        {
+          "name": "Spine 4.0–4.2 动画轨道二进制",
+          "ms": 47
+        },
+        {
+          "name": "Spine 皮肤组合与原生工程回存",
+          "ms": 90
+        },
+        {
+          "name": "Spine 单骨骼 IK",
+          "ms": 52
+        },
+        {
+          "name": "导出位置、取消和覆盖确认",
+          "ms": 48
+        },
+        {
+          "name": "动画预览倍率、循环与暂停",
+          "ms": 66
+        },
+        {
+          "name": "时间轴秒与帧的标尺换算",
+          "ms": 72
+        },
+        {
+          "name": "本地文件会话与工作区",
+          "ms": 256
+        },
+        {
+          "name": "饥荒二进制往返（时基/仿射/纹理）",
+          "ms": 73
+        },
+        {
+          "name": "饥荒分包（动作、外观、图集与缺项）",
+          "ms": 489
+        },
+        {
+          "name": "OSSA 原生项目（打开与保存快照）",
+          "ms": 107
+        },
+        {
+          "name": "核心回归（约束/删骨骼/撤销/导出）",
+          "ms": 72
+        },
+        {
+          "name": "纸盒信使 Spine 3.8/4.2 往返",
+          "ms": 64
+        },
+        {
+          "name": "潮汐灯笼 Spine 3.8/4.2 往返",
+          "ms": 71
+        },
+        {
+          "name": "内置 AI 工具定义/权限",
+          "ms": 47
+        },
+        {
+          "name": "图集打包（布局/UV/重映射）",
+          "ms": 45
+        },
+        {
+          "name": "三端事件与约束模式",
+          "ms": 84
+        },
+        {
+          "name": "运行时 SDK（淡入/队列/事件/绘制列表）",
+          "ms": 62
+        },
+        {
+          "name": "遗留风险（PSD 落点/约束缩放剪切）",
+          "ms": 55
+        },
+        {
+          "name": "网格权重工具（上限/拆分/锁）",
+          "ms": 44
+        },
+        {
+          "name": "拖入格式嗅探（魔数/扩展名/提示）",
+          "ms": 695
+        },
+        {
+          "name": "DragonBones 导入（坐标/附件/动画/图集）",
+          "ms": 55
+        },
+        {
+          "name": "Spine 二进制 .skel（结构/图集/批量语料）",
+          "ms": 130
+        },
+        {
+          "name": "矢量格式（AI 容器/CDR 缩略图/PDF 过滤器）",
+          "ms": 832
+        },
+        {
+          "name": "AI PostScript（栈机/颜色/CTM/真样本 2019 路径）",
+          "ms": 342
+        },
+        {
+          "name": "KTEX DXT5 编码（块布局/alpha/颜色/非 4 倍尺寸）",
+          "ms": 56
+        },
+        {
+          "name": "ACO 色板（v1/v2 名称/CMYK）",
+          "ms": 43
+        },
+        {
+          "name": "Photoshop ABR 采样笔尖（版本、压缩、尺寸）",
+          "ms": 52
+        },
+        {
+          "name": "脚本验帧、修复分支与单步回滚",
+          "ms": 303
+        },
+        {
+          "name": "无头事务（预演/素材/撤销/切片）",
+          "ms": 504
+        },
+        {
+          "name": "无头 API（打开/查询/出帧）",
+          "ms": 135
+        },
+        {
+          "name": "切片编辑器（外扩→DST 六顶点→重开）",
+          "ms": 301
+        },
+        {
+          "name": "SKEL 写出、重载与像素一致性",
+          "ms": 2386
+        },
+        {
+          "name": "Spine 二进制端到端（解析→重开→出帧→预览比对）",
+          "ms": 399
+        },
+        {
+          "name": "AI 端到端（私有 PostScript→工程→出帧）",
+          "ms": 1478
+        },
+        {
+          "name": "AI 图像端到端（内嵌 PNG→四象限颜色）",
+          "ms": 559
+        },
+        {
+          "name": "AI 裁剪端到端（W→clipPath 区域）",
+          "ms": 507
+        },
+        {
+          "name": "AI 渐变端到端（sh→轴向渐变取色）",
+          "ms": 545
+        },
+        {
+          "name": "CDR 原生矢量（loda 0x9c40 / 旧版 0x1e）",
+          "ms": 80
+        },
+        {
+          "name": "CDR 端到端（形状样本→矢量→出帧）",
+          "ms": 754
+        },
+        {
+          "name": "CDR 分拆端到端（每对象一层→出帧）",
+          "ms": 737
+        },
+        {
+          "name": "图集打包端到端（导出→解压→重开→出帧）",
+          "ms": 221
+        },
+        {
+          "name": "双色染色（light/dark）",
+          "ms": 156
+        },
+        {
+          "name": "MCP 握手与工具调用",
+          "ms": 352
+        },
+        {
+          "name": "关闭本轮无头实例",
+          "ms": 197
+        },
+        {
+          "name": "主题选择器、语言、持久化与工程隔离",
+          "ms": 8013
+        },
+        {
+          "name": "工作区切换、选骨、拖动、打帧与撤销",
+          "ms": 3790
+        },
+        {
+          "name": "目录素材回存、图集和缩略图",
+          "ms": 1445
+        },
+        {
+          "name": "骨骼外观、粒子和姿势实操、烘焙与离线播放",
+          "ms": 3918
+        },
+        {
+          "name": "目录增量、校验和分块恢复",
+          "ms": 1286
+        },
+        {
+          "name": "动作捕捉预览、落帧与回退",
+          "ms": 3426
+        },
+        {
+          "name": "PSD 自动绑骨、网格与像素对照",
+          "ms": 1759
+        },
+        {
+          "name": "节点、布料、画稿、音轨与遮罩",
+          "ms": 4116
+        },
+        {
+          "name": "Cubism 资源、参数与渲染",
+          "ms": 2511
+        },
+        {
+          "name": "浏览器初始姿态、自动帧与连续拖动",
+          "ms": 3390
+        },
+        {
+          "name": "浏览器 WebGL 与制作面板",
+          "ms": 5011
+        },
+        {
+          "name": "浏览器多实体、烘焙和皮肤差异",
+          "ms": 2049
+        },
+        {
+          "name": "断网 HTML 交互播放",
+          "ms": 3127
+        }
+      ]
+    },
+    "final": {
+      "result": "82/82 通过，0 失败，0 跳过",
+      "checks": [
+        {
+          "name": "五语本地化词条和设置",
+          "ms": 79
+        },
+        {
+          "name": "骨骼皮肤、圆底锥形轮廓与方案库",
+          "ms": 4557
+        },
+        {
+          "name": "主题色板、时间轴和视口缓存",
+          "ms": 78
+        },
+        {
+          "name": "桌面外观持久化和多窗口同步",
+          "ms": 834
+        },
+        {
+          "name": "0.4.1 评估回归与对照",
+          "ms": 123
+        },
+        {
+          "name": "Spine 4.2 / 4.3 SKEL 写出与边界拒绝",
+          "ms": 118
+        },
+        {
+          "name": "Spine 导出字段与姿态",
+          "ms": 88
+        },
+        {
+          "name": "跨角色动作重定向",
+          "ms": 97
+        },
+        {
+          "name": "线性关键帧区间优化",
+          "ms": 182
+        },
+        {
+          "name": "人体关键点、足部接触和简化",
+          "ms": 86
+        },
+        {
+          "name": "参数、纠形、随动、状态机与合成",
+          "ms": 102
+        },
+        {
+          "name": "粒子、姿势库与可重复采样",
+          "ms": 110
+        },
+        {
+          "name": "随机编辑、回退分支与恢复一致性",
+          "ms": 400
+        },
+        {
+          "name": "大工程历史隔离与事务",
+          "ms": 148
+        },
+        {
+          "name": "Godot IK、弹簧及采样回退",
+          "ms": 8967
+        },
+        {
+          "name": "Godot 骨骼包与输入校验",
+          "ms": 355
+        },
+        {
+          "name": "Unity 动作、网格与事件数据",
+          "ms": 3459
+        },
+        {
+          "name": "SDK、命令、校验与整轮撤销",
+          "ms": 128
+        },
+        {
+          "name": "Spriter 与 DragonBones 双向转换",
+          "ms": 75
+        },
+        {
+          "name": "Cubism 参数动作与表情",
+          "ms": 92
+        },
+        {
+          "name": "Cubism 模型资源和参数",
+          "ms": 114
+        },
+        {
+          "name": "Spine 4.3 二进制和数据交换",
+          "ms": 190
+        },
+        {
+          "name": "编辑器手柄、框选、批量偏移与撤销",
+          "ms": 83
+        },
+        {
+          "name": "Spine 旧版和紧凑图集",
+          "ms": 50
+        },
+        {
+          "name": "Spine 3.8 二进制边界和字节序",
+          "ms": 57
+        },
+        {
+          "name": "Spine 4.0–4.2 动画轨道二进制",
+          "ms": 52
+        },
+        {
+          "name": "Spine 皮肤组合与原生工程回存",
+          "ms": 97
+        },
+        {
+          "name": "Spine 单骨骼 IK",
+          "ms": 55
+        },
+        {
+          "name": "导出位置、取消和覆盖确认",
+          "ms": 50
+        },
+        {
+          "name": "动画预览倍率、循环与暂停",
+          "ms": 80
+        },
+        {
+          "name": "时间轴秒与帧的标尺换算",
+          "ms": 74
+        },
+        {
+          "name": "本地文件会话与工作区",
+          "ms": 267
+        },
+        {
+          "name": "饥荒二进制往返（时基/仿射/纹理）",
+          "ms": 76
+        },
+        {
+          "name": "饥荒分包（动作、外观、图集与缺项）",
+          "ms": 479
+        },
+        {
+          "name": "OSSA 原生项目（打开与保存快照）",
+          "ms": 117
+        },
+        {
+          "name": "核心回归（约束/删骨骼/撤销/导出）",
+          "ms": 75
+        },
+        {
+          "name": "纸盒信使 Spine 3.8/4.2 往返",
+          "ms": 70
+        },
+        {
+          "name": "潮汐灯笼 Spine 3.8/4.2 往返",
+          "ms": 72
+        },
+        {
+          "name": "内置 AI 工具定义/权限",
+          "ms": 45
+        },
+        {
+          "name": "图集打包（布局/UV/重映射）",
+          "ms": 44
+        },
+        {
+          "name": "三端事件与约束模式",
+          "ms": 85
+        },
+        {
+          "name": "运行时 SDK（淡入/队列/事件/绘制列表）",
+          "ms": 67
+        },
+        {
+          "name": "遗留风险（PSD 落点/约束缩放剪切）",
+          "ms": 61
+        },
+        {
+          "name": "网格权重工具（上限/拆分/锁）",
+          "ms": 53
+        },
+        {
+          "name": "拖入格式嗅探（魔数/扩展名/提示）",
+          "ms": 759
+        },
+        {
+          "name": "DragonBones 导入（坐标/附件/动画/图集）",
+          "ms": 74
+        },
+        {
+          "name": "Spine 二进制 .skel（结构/图集/批量语料）",
+          "ms": 137
+        },
+        {
+          "name": "矢量格式（AI 容器/CDR 缩略图/PDF 过滤器）",
+          "ms": 879
+        },
+        {
+          "name": "AI PostScript（栈机/颜色/CTM/真样本 2019 路径）",
+          "ms": 380
+        },
+        {
+          "name": "KTEX DXT5 编码（块布局/alpha/颜色/非 4 倍尺寸）",
+          "ms": 57
+        },
+        {
+          "name": "ACO 色板（v1/v2 名称/CMYK）",
+          "ms": 45
+        },
+        {
+          "name": "Photoshop ABR 采样笔尖（版本、压缩、尺寸）",
+          "ms": 53
+        },
+        {
+          "name": "脚本验帧、修复分支与单步回滚",
+          "ms": 337
+        },
+        {
+          "name": "无头事务（预演/素材/撤销/切片）",
+          "ms": 707
+        },
+        {
+          "name": "无头 API（打开/查询/出帧）",
+          "ms": 139
+        },
+        {
+          "name": "切片编辑器（外扩→DST 六顶点→重开）",
+          "ms": 289
+        },
+        {
+          "name": "SKEL 写出、重载与像素一致性",
+          "ms": 2486
+        },
+        {
+          "name": "Spine 二进制端到端（解析→重开→出帧→预览比对）",
+          "ms": 441
+        },
+        {
+          "name": "AI 端到端（私有 PostScript→工程→出帧）",
+          "ms": 1521
+        },
+        {
+          "name": "AI 图像端到端（内嵌 PNG→四象限颜色）",
+          "ms": 1075
+        },
+        {
+          "name": "AI 裁剪端到端（W→clipPath 区域）",
+          "ms": 712
+        },
+        {
+          "name": "AI 渐变端到端（sh→轴向渐变取色）",
+          "ms": 750
+        },
+        {
+          "name": "CDR 原生矢量（loda 0x9c40 / 旧版 0x1e）",
+          "ms": 93
+        },
+        {
+          "name": "CDR 端到端（形状样本→矢量→出帧）",
+          "ms": 943
+        },
+        {
+          "name": "CDR 分拆端到端（每对象一层→出帧）",
+          "ms": 846
+        },
+        {
+          "name": "图集打包端到端（导出→解压→重开→出帧）",
+          "ms": 204
+        },
+        {
+          "name": "双色染色（light/dark）",
+          "ms": 142
+        },
+        {
+          "name": "MCP 握手与工具调用",
+          "ms": 198
+        },
+        {
+          "name": "关闭本轮无头实例",
+          "ms": 188
+        },
+        {
+          "name": "主题选择器、语言、持久化与工程隔离",
+          "ms": 7626
+        },
+        {
+          "name": "工作区切换、选骨、拖动、打帧与撤销",
+          "ms": 3312
+        },
+        {
+          "name": "目录素材回存、图集和缩略图",
+          "ms": 1433
+        },
+        {
+          "name": "骨骼外观、粒子和姿势实操、烘焙与离线播放",
+          "ms": 3943
+        },
+        {
+          "name": "目录增量、校验和分块恢复",
+          "ms": 1271
+        },
+        {
+          "name": "动作捕捉预览、落帧与回退",
+          "ms": 2237
+        },
+        {
+          "name": "PSD 自动绑骨、网格与像素对照",
+          "ms": 1618
+        },
+        {
+          "name": "节点、布料、画稿、音轨与遮罩",
+          "ms": 3849
+        },
+        {
+          "name": "Cubism 资源、参数与渲染",
+          "ms": 2295
+        },
+        {
+          "name": "浏览器初始姿态、自动帧与连续拖动",
+          "ms": 2571
+        },
+        {
+          "name": "浏览器 WebGL 与制作面板",
+          "ms": 4886
+        },
+        {
+          "name": "浏览器多实体、烘焙和皮肤差异",
+          "ms": 2067
+        },
+        {
+          "name": "断网 HTML 交互播放",
+          "ms": 3177
+        }
+      ]
+    }
+  },
+  "recheck": {
+    "idle": [
+      {
+        "engine": "shadow",
+        "clip": "idle",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.4377,
+        "frames": 145,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 0,
+        "maxAxis": 0,
+        "p50us": 5.7,
+        "p95us": 6.6,
+        "cpuMs": 109,
+        "rssMiB": 62.36
+      },
+      {
+        "engine": "rigby",
+        "clip": "idle",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.5269,
+        "frames": 145,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 0.03133055151027975,
+        "maxAxis": 0.0016278271443854742,
+        "p50us": 2.9,
+        "p95us": 3.7,
+        "cpuMs": 78,
+        "rssMiB": 65.45
+      },
+      {
+        "engine": "bone",
+        "clip": "idle",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.6889,
+        "frames": 145,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 1.1038498183069123e-05,
+        "maxAxis": 1.399899105525293e-07,
+        "p50us": 2.7,
+        "p95us": 3.1,
+        "cpuMs": 62,
+        "rssMiB": 138.13
+      },
+      {
+        "engine": "openbone",
+        "clip": "idle",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.5434,
+        "frames": 145,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 0.031330513063650756,
+        "maxAxis": 0.0016278251473303001,
+        "p50us": 9.5,
+        "p95us": 16.2,
+        "cpuMs": 266,
+        "rssMiB": 188.07
+      },
+      {
+        "engine": "spine42",
+        "clip": "idle",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.4597,
+        "frames": 145,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 1.1331860882535238e-05,
+        "maxAxis": 1.4899685188418665e-07,
+        "p50us": 3.2,
+        "p95us": 3.9,
+        "cpuMs": 78,
+        "rssMiB": 68.02
+      }
+    ],
+    "walk": [
+      {
+        "engine": "shadow",
+        "clip": "walk",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.4622,
+        "frames": 73,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 0,
+        "maxAxis": 0,
+        "p50us": 5.7,
+        "p95us": 7,
+        "cpuMs": 94,
+        "rssMiB": 61.93
+      },
+      {
+        "engine": "rigby",
+        "clip": "walk",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.4719,
+        "frames": 73,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 0,
+        "maxAxis": 0,
+        "p50us": 3.6,
+        "p95us": 4.8,
+        "cpuMs": 47,
+        "rssMiB": 64.14
+      },
+      {
+        "engine": "bone",
+        "clip": "walk",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.6965,
+        "frames": 73,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 1.092548221848233e-05,
+        "maxAxis": 1.3983014247875847e-07,
+        "p50us": 3.9,
+        "p95us": 5,
+        "cpuMs": 78,
+        "rssMiB": 137.45
+      },
+      {
+        "engine": "openbone",
+        "clip": "walk",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.5264,
+        "frames": 73,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 2.842170943040401e-14,
+        "maxAxis": 4.371503159461554e-16,
+        "p50us": 11,
+        "p95us": 19.2,
+        "cpuMs": 109,
+        "rssMiB": 176.89
+      },
+      {
+        "engine": "spine42",
+        "clip": "walk",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.4644,
+        "frames": 73,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 1.1590845240050385e-05,
+        "maxAxis": 2.6857070928310023e-07,
+        "p50us": 3.9,
+        "p95us": 4.5,
+        "cpuMs": 32,
+        "rssMiB": 67.68
+      }
+    ],
+    "wave": [
+      {
+        "engine": "shadow",
+        "clip": "wave",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.432,
+        "frames": 139,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 0,
+        "maxAxis": 0,
+        "p50us": 5.9,
+        "p95us": 6.8,
+        "cpuMs": 141,
+        "rssMiB": 62.5
+      },
+      {
+        "engine": "rigby",
+        "clip": "wave",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.5192,
+        "frames": 139,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 1.3117921391471299,
+        "maxAxis": 0.023923821702100945,
+        "p50us": 3,
+        "p95us": 3.9,
+        "cpuMs": 62,
+        "rssMiB": 65.52
+      },
+      {
+        "engine": "bone",
+        "clip": "wave",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.707,
+        "frames": 139,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 1.474055127914653e-05,
+        "maxAxis": 1.774131454523875e-07,
+        "p50us": 3.1,
+        "p95us": 3.5,
+        "cpuMs": 63,
+        "rssMiB": 137.8
+      },
+      {
+        "engine": "openbone",
+        "clip": "wave",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.5025,
+        "frames": 139,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 1.3114682473570554,
+        "maxAxis": 0.023917926862455585,
+        "p50us": 9.9,
+        "p95us": 18.3,
+        "cpuMs": 187,
+        "rssMiB": 197.94
+      },
+      {
+        "engine": "spine42",
+        "clip": "wave",
+        "sha256": "0c3af190f97a8c099000d30b49d6cf1e4793e6b122185608d8f7a2388178021a",
+        "node": "v24.24.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "loadMedianMs": 0.4486,
+        "frames": 139,
+        "bones": 21,
+        "warmups": 20,
+        "plays": 100,
+        "maxTranslation": 2.4106857921424307e-05,
+        "maxAxis": 5.198559926977708e-07,
+        "p50us": 3.4,
+        "p95us": 4,
+        "cpuMs": 79,
+        "rssMiB": 67.7
+      }
+    ],
+    "weighted": [
+      {
+        "engine": "shadow",
+        "version": "c30bc27c837ef3259190d15ccabef37159f20d6bdeb3ea3fce8baa8c1e93698c",
+        "node": "v24.24.0",
+        "sha256": "0e7bf768f57816458f07201a5f25c58453c1c02fa52e7010208eb3cf9f6263eb",
+        "frames": 61,
+        "vertices": 183,
+        "coordinates": 366,
+        "maxAbsolute": 9.455893561494122e-07,
+        "worst": {
+          "frame": 8,
+          "vertex": 1,
+          "axis": "x",
+          "actual": 16.268884658813477,
+          "expected": 16.268885604402833
+        },
+        "rms": 1.9907997790663167e-07
+      },
+      {
+        "engine": "rigby",
+        "version": "0.6.2",
+        "node": "v24.24.0",
+        "sha256": "0e7bf768f57816458f07201a5f25c58453c1c02fa52e7010208eb3cf9f6263eb",
+        "frames": 61,
+        "vertices": 183,
+        "coordinates": 366,
+        "maxAbsolute": 3.552713678800501e-15,
+        "worst": {
+          "frame": 2,
+          "vertex": 1,
+          "axis": "x",
+          "actual": 16.091777208527446,
+          "expected": 16.091777208527443
+        },
+        "rms": 8.160919338853294e-16
+      },
+      {
+        "engine": "bone",
+        "version": "1.7.1",
+        "node": "v24.24.0",
+        "sha256": "0e7bf768f57816458f07201a5f25c58453c1c02fa52e7010208eb3cf9f6263eb",
+        "frames": 61,
+        "vertices": 183,
+        "coordinates": 366,
+        "maxAbsolute": 9.455893561494122e-07,
+        "worst": {
+          "frame": 8,
+          "vertex": 1,
+          "axis": "x",
+          "actual": 16.268884658813477,
+          "expected": 16.268885604402833
+        },
+        "rms": 2.580436233240776e-07
+      },
+      {
+        "engine": "openbone",
+        "version": "0.4.20",
+        "node": "v24.24.0",
+        "sha256": "0e7bf768f57816458f07201a5f25c58453c1c02fa52e7010208eb3cf9f6263eb",
+        "frames": 61,
+        "vertices": 183,
+        "coordinates": 366,
+        "maxAbsolute": 9.455893561494122e-07,
+        "worst": {
+          "frame": 8,
+          "vertex": 1,
+          "axis": "x",
+          "actual": 16.268884658813477,
+          "expected": 16.268885604402833
+        },
+        "rms": 1.9907997790663167e-07
+      },
+      {
+        "engine": "spine42",
+        "version": "4.2.121",
+        "node": "v24.24.0",
+        "sha256": "0e7bf768f57816458f07201a5f25c58453c1c02fa52e7010208eb3cf9f6263eb",
+        "frames": 61,
+        "vertices": 183,
+        "coordinates": 366,
+        "maxAbsolute": 4.3069921318306115e-07,
+        "worst": {
+          "frame": 11,
+          "vertex": 2,
+          "axis": "x",
+          "actual": 6.845907501077252,
+          "expected": 6.845907931776465
+        },
+        "rms": 1.782667365291102e-07
+      }
+    ]
+  }
+}

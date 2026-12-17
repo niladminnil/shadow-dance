@@ -1,4 +1,13 @@
 export const editorMessages = {
+  "Shift + 单击网格内部，预览连通赋权。": ["Shift-click a face to preview island binding.","Shift＋面をクリックして連結部分のバインドを確認します。","Shift + щелчок по грани для просмотра привязки связной части.","Umschalt + Klick auf eine Fläche zeigt die Bindung der Mesh-Insel."],
+  "连通赋权": ["Bind mesh island","連結部分のバインド","Привязка связной части","Mesh-Insel binden"],
+  "绑定 100%": ["Bind 100%","100% バインド","Привязать на 100%","Zu 100 % binden"],
+  "共 {total} 点，锁定 {locked} 点。将高亮的 {n} 点全部改绑到「{bone}」并移除其余影响。": ["{total} vertices, {locked} locked. Bind the {n} highlighted vertices exclusively to “{bone}”, replacing their previous influences.","全 {total} 点のうち {locked} 点がロック中です。強調された {n} 点のウェイトを「{bone}」だけに置き換えます。","Всего вершин {total}, заблокировано {locked}. Выделенные вершины ({n}) будут привязаны только к кости «{bone}» с заменой прежних весов.","{total} Punkte, davon {locked} gesperrt. Die {n} markierten Punkte werden ausschließlich an „{bone}“ gebunden. Bisherige Einflüsse entfallen."],
+  "请点在单块网格内部，避开重叠区域": ["Click inside one mesh island, away from overlaps.","重なりを避け、連結部分の内側をクリックしてください。","Щёлкните внутри одной части сетки вне перекрытий.","In eine einzelne Mesh-Insel außerhalb von Überlappungen klicken."],
+  "连通赋权不修改共享网格或带变形帧的网格": ["Island binding skips shared meshes and meshes with deform keys.","共有メッシュと変形キーのあるメッシュは対象外です。","Общие сетки и сетки с ключами деформации не изменяются.","Geteilte Meshes und Meshes mit Verformungsschlüsseln bleiben unverändert."],
+  "顶点均已锁定或已完成绑定": ["All vertices are locked or already bound.","全頂点がロック中かバインド済みです。","Все вершины заблокированы или уже привязаны.","Alle Punkte sind gesperrt oder bereits gebunden."],
+  "目标已变化，请重新选择网格": ["The target changed. Select the mesh again.","対象が変わりました。メッシュを選び直してください。","Цель изменилась. Выберите сетку заново.","Das Ziel hat sich geändert. Mesh erneut auswählen."],
+  "无法安全换算坐标，请检查网格和骨骼缩放": ["Check mesh data and bone scale before binding.","メッシュとボーンのスケールを確認してください。","Проверьте сетку и масштаб кости.","Mesh und Knochenskalierung prüfen."],
   "已新建动画 {name}": ["Created animation {name}","アニメーション「{name}」を作成しました","Создана анимация «{name}»","Animation „{name}“ erstellt"],
   "没有动画可混合": ["No animations to mix","ミックスできるアニメーションがありません","Нет анимаций для смешивания","Keine Animationen zum Mischen"],
   "混合权重": ["Blend weight","ブレンドウェイト","Вес смешивания","Mischgewicht"],

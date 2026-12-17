@@ -14,10 +14,12 @@ import { scenes,sceneExport } from './studio-scenes.js'
 import { mixer } from './studio-audio.js'
 import { mix,wav } from '../core/mixer.js'
 import { particles } from './studio-particles.js'
+import { mocap } from './studio-mocap.js'
+import { direct } from './studio-direct.js'
 import { poses } from './studio-poses.js'
 import { clearParticleCache } from '../core/particles.js'
 
-const tabs = new Map([['粒子特效',particles],['姿势库',poses],['参数与纠形',parameters],['约束与物理',constraints],['交互状态机',transitions],['事件与音频',events],['多轨混音',mixer],['镜头与合成',scenes]])
+const tabs = new Map([['粒子特效',particles],['姿势库',poses],['动作捕捉',mocap],['参数与纠形',parameters],['约束与物理',constraints],['交互状态机',transitions],['事件与音频',events],['多轨混音',mixer],['镜头与合成',scenes],['动作编排',direct]])
 export function createStudio(api) {
   const {state:s,viewport,timeline,renderer,t,app,modal,escapeHtml,exportFile,exportFolder}=api
   const recovery=createRecovery(api)
@@ -84,17 +86,20 @@ export function createStudio(api) {
       controller.pose()
       const ctx=active={s,doc,body,data,tools,edit,refresh,controller,canvas,output,clips,modal:m,play:false,time:s.time,
         bones:doc.bones.map(b=>b.name), status,
-        change(label,mutate,next={}) {
+        change(label,mutate,next={},artwork) {
           if (ctx!==active || s.doc!==doc) return
           if(label!=='合成节点' && label!=='保存粒子' && !discard())return
           const previousUndo=s.undoStack.slice(),previousRedo=s.redoStack.slice(),dirty=s.dirty
-          s.beginEdit(label)
+          const previousAssets=s.assets
+          s.beginEdit(label,{assets:!!artwork})
           const before=s.undoStack.at(-1)
           try {
+            if(artwork)s.assets=artwork
             mutate(data)
             if (Object.keys(data).length) doc.studio=data
             s.rebuild()
           } catch(e) {
+            s.assets=previousAssets
             s.doc=before.doc
             s.undoStack=previousUndo;s.redoStack=previousRedo
             s.pendingEdit=null;s.editDepth=0
@@ -105,6 +110,7 @@ export function createStudio(api) {
             return
           }
           s.endEdit()
+          if(artwork)s.emit('assets')
           refresh(next,true)
         },
         exportScenes(movie=false){ m.close(); if(!root.isConnected) exportShots(movie===true) },
@@ -116,7 +122,7 @@ export function createStudio(api) {
       ctx.cam=cam
       const live=render===transitions
       const play=button(nav,'▶',async()=>{ctx.play=!ctx.play; if(!ctx.play) silence();await ctx.playMix?.()})
-      button(nav,'↺',()=>{ctx.time=0;controller.reset(render===particles?controller.name:s.animName);silence()})
+      button(nav,'↺',()=>{ctx.time=0;controller.reset(ctx.previewName || (render===particles?controller.name:s.animName));silence()})
       const back=button(nav,'撤销',()=>{if(discard()){s.undo();refresh({},true)}})
       const forward=button(nav,'重做',()=>{if(discard()){s.redo();refresh({},true)}})
       back.disabled=!s.undoStack.length
@@ -142,7 +148,7 @@ export function createStudio(api) {
       }
       const position=live ? null : slider(scrub,render===scenes?'镜头 / s':'预览 / s',0,length,ctx.time,v=>{ctx.play=false;ctx.time=v;silence()})
       ctx.updateLength=()=>{length=ctx.length;position.max=length}
-      if (!live && render!==scenes && s.animName) button(scrub,'定位到此帧',()=>{
+      if (!live && render!==scenes && render!==mocap && render!==direct && s.animName) button(scrub,'定位到此帧',()=>{
         if(!discard())return
         if(render===particles && s.animName!==controller.name)s.setAnim(controller.name)
         s.setTime(ctx.time)
@@ -178,7 +184,7 @@ export function createStudio(api) {
             readout.textContent=(controller.previous?controller.previous.name+' → ':'')+(controller.name||'—')+'   '+ctx.time.toFixed(3)+' s'
             output.begin(cam,{w:canvas.width,h:canvas.height},[0,0,0,0])
             ctx.prepareFrame?.(rig)
-            output.drawSkeleton(rig,s.assets,{hidden:s.hiddenSlots,meshFlipV:s.meshFlipV,particles:ctx.previewParticles})
+            output.drawSkeleton(rig,ctx.previewAssets||s.assets,{hidden:s.hiddenSlots,meshFlipV:s.meshFlipV,particles:ctx.previewParticles})
             view.clearRect(0,0,canvas.width,canvas.height)
             view.drawImage(output.canvas,0,0)
           }
@@ -212,8 +218,36 @@ export function createStudio(api) {
   }
   function check() {
     const r=validateDoc(s.doc,{assets:s.assets})
-    const rows=[...r.errors,...r.warnings].map(i=>JSON.stringify(i)).join('\n')
-    modal({title:t('检查工程')+' · '+r.errors.length+' errors / '+r.warnings.length+' warnings',width:700,html:'<div class="sd-report">'+escapeHtml(rows||'✓')+'</div>'})
+    const count=t('错误 {n}',{n:r.errors.length})+' · '+t('警告 {n}',{n:r.warnings.length})
+    const issues=[...r.errors,...r.warnings]
+    const hint=escapeHtml(t('搜索问题代码或对象名'))
+    const {root,close}=modal({title:t('检查工程')+' · '+count,width:700,
+      html:issues.length?'<input id="issue-query" type="search" aria-label="'+hint+'" placeholder="'+hint+'"><div class="sd-report sd-issues"></div>':'<div class="sd-report">✓</div>'})
+    if(!issues.length)return
+    const query=root.querySelector('#issue-query'),list=root.querySelector('.sd-issues')
+    const rows=issues.map((issue,index)=>{
+      const {code, ...detail}=issue
+      const slot=issue.slot ?? (issue.group==='slots'?issue.name:null)
+      const bone=issue.bone ?? (issue.group==='bones'?issue.name:null)
+      const jump=s.skel?.slotByName.has(slot)?()=>s.selectSlot(slot)
+        :s.skel?.boneByName.has(bone)?()=>s.selectBone(bone)
+        :issue.animation && Object.hasOwn(s.doc.animations||{},issue.animation)?()=>s.setAnim(issue.animation):null
+      const line=document.createElement(jump?'button':'div')
+      const label=document.createElement('strong')
+      label.textContent=(index<r.errors.length?'✕ ':'⚠ ')+code
+      line.append(label,document.createTextNode(Object.entries(detail).map(([k,v])=>k+' = '+JSON.stringify(v)).join('  ·  ')))
+      if(jump){
+        line.title=t('定位到对象')
+        line.onclick=()=>{close();jump()}
+      }
+      return {line,text:line.textContent.toLowerCase()}
+    })
+    query.oninput=()=>{
+      const find=query.value.toLowerCase().trim()
+      const matches=rows.filter(x=>x.text.includes(find))
+      list.replaceChildren(...(matches.length?matches.map(x=>x.line):[t('没有匹配项')]))
+    }
+    query.oninput()
   }
   async function dragonBones() {
     const name=s.projectName||'character'
@@ -235,7 +269,17 @@ export function createStudio(api) {
   const game=(allSkins,diffFrames=false)=>exportFile('导出失败：',(s.projectName||'character')+(diffFrames?'-diff':allSkins?'-skins':'-game')+'.zip',
     'application/zip','.zip',()=>exportGamePack(s,offscreen(),{allSkins,diffFrames}))
   const native=async engine=>{
-    if(s.doc.studio?.particles?.some(p=>p.enabled!==false)&&!await confirmReport(engine,{dropped:[t('实时骨骼包不包含粒子。要保留粒子，请使用游戏播放包或 HTML。')]}))return
+    const fx=s.doc.studio?.particles?.filter(p=>p.enabled!==false)
+    if(fx?.length){
+      const converted=[t('实时粒子与拖尾使用顶点颜色近似材质。原样播放请使用烘焙帧或 HTML。')]
+      const dropped=[]
+      for(const p of fx){
+        if(p.collision)dropped.push(p.name+' · '+t('地面碰撞'))
+        if(p.image||p.trailImage||p.layer==='slot'||p.halo||['multiply','screen'].includes(p.blend))
+          converted.push(p.name+' · '+t('纹理、柔光、复杂混合或插槽层级将简化'))
+      }
+      if(!await confirmReport(engine,{converted,dropped}))return
+    }
     return exportFile('导出失败：',(s.projectName||'character')+'-'+engine+'-rig.zip','application/zip','.zip',async()=>{
       if(engine==='Godot')return (await import('../core/godot-rig.js')).exportGodotRig(s)
       return (await import('../core/unity-rig.js')).exportUnityRig(s)
@@ -264,7 +308,7 @@ export function createStudio(api) {
     const {text,files}=await exportBakedScml(s,offscreen(),{entityName:s.projectName})
     return [{name:'character.scml',data:text},...files]
   })
-  return {open,recovery,directory:()=>directoryDialog(api),confirmReport,chooseEntity,audioStep:(previous,dt)=>audioStep(s,previous,dt),
+  return {open,check,recovery,directory:()=>directoryDialog(api),confirmReport,chooseEntity,audioStep:(previous,dt)=>audioStep(s,previous,dt),
     menu:()=>[...[...tabs.keys()].map(title=>({label:t(title)+'…',action:()=>open(title)})),
       {label:t('Live2D 模型与动作…'),action:async()=>{try{const {openCubism}=await import('./cubism.js');await openCubism(api)}catch(e){s.emit('toast',{type:'err',text:e.message})}}},
       {sep:true},{label:(s.onion?'✓ ':'')+t('洋葱皮'),action:()=>{s.onion=!s.onion}},

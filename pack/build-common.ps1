@@ -20,7 +20,7 @@ function Copy-AppInput([string]$Root, [string]$Stage, [string]$RelativePath) {
 }
 
 function Get-AppInputs([string]$Root, [string]$Product) {
-    'index.html', 'serve.mjs', 'assets\logo-64.png',
+    'index.html', 'serve.mjs', 'assets\logo-64.png', 'assets\aurora-mist.png',
     'samples\LICENSE.md',
     'samples\paper-robot\paper-robot.json', 'samples\paper-robot\paper-robot.atlas', 'samples\paper-robot\paper-robot.png',
     'samples\tide-lantern\tide-lantern.json', 'samples\tide-lantern\tide-lantern.atlas', 'samples\tide-lantern\tide-lantern.png'
@@ -36,6 +36,7 @@ function Get-AppInputs([string]$Root, [string]$Product) {
         }
     }
 
+    'src\ui\monitor.html'
     if ($Product -eq 'CLI') {
         'cli\animcli.mjs', 'cli\instance.mjs', 'cli\dst-check.mjs', 'host\animsrv.mjs', 'mcp\ossa-mcp.mjs',
         'src\agent\ui.html', 'runtime\ossa-runtime.js', 'runtime\README.md'

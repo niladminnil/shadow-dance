@@ -59,6 +59,22 @@ function sampleValue({ k0, k1 }, channel, time, start, end, useSpine=true) {
   return lerp(start, end, applyCurve(k0, channel, progress))
 }
 
+// resetPose already supplied the setup values. Empty tracks need no work.
+// Locate a combined key once, retaining separate time curves and split-axis priority.
+function axisValue(pair, split, channel, prop, fallback, t) {
+  const loc = split ? keyed(split, t) : pair
+  if (!loc) return fallback
+  const key = split ? 'value' : prop
+  return sampleValue(loc, split ? 0 : channel, t, loc.k0[key] ?? fallback, loc.k1?.[key] ?? fallback)
+}
+function applyAxes(bone, t, x, y, combined, splitX, splitY, scale) {
+  const keys = keyed(combined, t), fallback = scale ? 1 : 0
+  const dx = axisValue(keys, splitX, 0, 'x', fallback, t)
+  const dy = axisValue(keys, splitY, 1, 'y', fallback, t)
+  bone.pose[x] = scale ? bone.setup[x] * dx : bone.setup[x] + dx
+  bone.pose[y] = scale ? bone.setup[y] * dy : bone.setup[y] + dy
+}
+
 function sampleFields(keys, time, fields) {
   const key = keyed(keys, time)
   if (!key) return null
@@ -344,7 +360,9 @@ export class Skeleton {
     const skinBones = this.activeSkinMembership.bones
     for (const index of this.updateOrder) {
       const b = this.bones[index]
-      b.pose = { ...b.setup, inherit: b.transform }
+      const p = b.setup
+      b.pose = { x:p.x, y:p.y, rotation:p.rotation, scaleX:p.scaleX, scaleY:p.scaleY,
+        shearX:p.shearX, shearY:p.shearY, inherit:b.transform }
       b.active = b.parent?.active !== false && (!b.skinRequired || skinBones.has(b.name))
     }
     if (skinBones.size) {
@@ -442,7 +460,7 @@ export class Skeleton {
     // 约束会回写 bone.pose（IK 会直接改旋转/缩放）。同一帧里 updateWorldTransform 可能被调用多次
     // （重建、刷新、导出），若把回写结果留在 pose 上，下一次就会在「已约束」的值上再算一遍，越刷越偏。
     // 做法：入场先存一份 pose，约束求解完再把 pose 还原，只把世界矩阵留给渲染。
-    const saved = this.bones.map((b) => ({ ...b.pose }))
+    const saved = this.constraints.length ? this.bones.map((b) => ({ ...b.pose })) : null
     for (const i of this.updateOrder) this.updateBoneWorld(this.bones[i])
     const membership = this.activeSkinMembership
     for (const c of this.constraints) {
@@ -1108,17 +1126,16 @@ export class Skeleton {
     for (const [boneName, tracks] of Object.entries(anim.bones || {})) {
       const bone = this.boneByName.get(boneName)
       if (!bone) continue
-      if (tracks.rotate) bone.pose.rotation = bone.setup.rotation + sampleMulti(tracks.rotate, t, ['angle'], [0])[0]
-      for (const [kind, x, y, fallback] of [
-        ['translate', 'x', 'y', 0], ['scale', 'scaleX', 'scaleY', 1], ['shear', 'shearX', 'shearY', 0],
-      ]) {
-        const values = sampleMulti(tracks[kind], t, ['x', 'y'], [fallback, fallback])
-        for (const [axis, suffix, index] of [[x, 'x', 0], [y, 'y', 1]]) {
-          const split = tracks[kind + suffix] || tracks[kind + suffix.toUpperCase()]
-          const value = split ? sampleMulti(split, t, ['value'], [fallback])[0] : values[index]
-          bone.pose[axis] = kind === 'scale' ? bone.setup[axis] * value : bone.setup[axis] + value
-        }
+      if (tracks.rotate) {
+        const loc = keyed(tracks.rotate, t)
+        if (loc) bone.pose.rotation = bone.setup.rotation + sampleValue(loc, 0, t, loc.k0.angle ?? 0, loc.k1?.angle ?? 0)
       }
+      if (tracks.translate || tracks.translatex || tracks.translatey || tracks.translateX || tracks.translateY)
+        applyAxes(bone, t, 'x', 'y', tracks.translate, tracks.translatex || tracks.translateX, tracks.translatey || tracks.translateY, false)
+      if (tracks.scale || tracks.scalex || tracks.scaley || tracks.scaleX || tracks.scaleY)
+        applyAxes(bone, t, 'scaleX', 'scaleY', tracks.scale, tracks.scalex || tracks.scaleX, tracks.scaley || tracks.scaleY, true)
+      if (tracks.shear || tracks.shearx || tracks.sheary || tracks.shearX || tracks.shearY)
+        applyAxes(bone, t, 'shearX', 'shearY', tracks.shear, tracks.shearx || tracks.shearX, tracks.sheary || tracks.shearY, false)
       const inherit = keyed(tracks.inherit, t)?.k0.inherit
       if (inherit) bone.pose.inherit = String(inherit).toLowerCase()
     }
@@ -1285,7 +1302,11 @@ export class Skeleton {
     if (!attachments || !Object.hasOwn(attachments, name)) return null
     const attachment = attachments[name]
     if (!attachment || visiting.has(attachment)) return null
-    attachment.__name = name
+    // A preview may resolve previously hidden frames. Keep the lookup name available to
+    // renderers without adding a new serializable field to the author's attachment.
+    if (!Object.hasOwn(attachment,'__name')) {
+      Object.defineProperty(attachment,'__name',{value:name,writable:true,configurable:true})
+    } else if (attachment.__name!==name) attachment.__name=name
     const source = { skin, name, slot: slotName }
     if (attachment.type === 'linkedmesh' && attachment.parent) {
       visiting.add(attachment)
@@ -1447,10 +1468,16 @@ export class Skeleton {
         miny = Math.min(miny, v[i + 1]); maxy = Math.max(maxy, v[i + 1])
       }
     }
-    if(includeEffects) for(const group of sampleParticles(this)) for(const {x,y,size} of group.particles) {
-      const r=size*Math.SQRT1_2
-      minx=Math.min(minx,x-r); maxx=Math.max(maxx,x+r)
-      miny=Math.min(miny,y-r); maxy=Math.max(maxy,y+r)
+    if(includeEffects) for(const group of sampleParticles(this)) {
+      for(const {x,y,size} of group.particles){
+        const r=size*(group.emitter.halo?1.5:Math.SQRT1_2)
+        minx=Math.min(minx,x-r); maxx=Math.max(maxx,x+r)
+        miny=Math.min(miny,y-r); maxy=Math.max(maxy,y+r)
+      }
+      if(group.ribbon)for(const {x,y,dx,dy} of group.ribbon){
+        minx=Math.min(minx,x-Math.abs(dx)); maxx=Math.max(maxx,x+Math.abs(dx))
+        miny=Math.min(miny,y-Math.abs(dy)); maxy=Math.max(maxy,y+Math.abs(dy))
+      }
     }
     if (!Number.isFinite(minx)) return { x: 0, y: 0, w: 100, h: 100 }
     return { x: minx, y: miny, w: Math.max(1, maxx - minx), h: Math.max(1, maxy - miny) }

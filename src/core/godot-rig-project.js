@@ -1,3 +1,4 @@
+import { effects } from './godot-rig-fx.js'
 import { player } from './godot-rig-player.js'
 import { slot } from './godot-rig-slot.js'
 import { verify } from './godot-rig-verify.js'
@@ -9,6 +10,7 @@ export function godotRigFiles(data, references) {
     {name:'Rig/skeleton.json',data:JSON.stringify(data)},
     {name:'Rig/player.gd',data:player.replace('__TEXTURES__','['+textures+']')},
     {name:'Rig/slot.gd',data:slot},
+    {name:'Rig/effects.gd',data:effects},
     {name:'Demo/main.tscn',data:scene},
     {name:'Demo/preview.gd',data:preview},
     {name:'QA/verify.gd',data:verify},
@@ -172,8 +174,8 @@ const instructions = `# 影舞 · Godot 4 实时骨骼包
 - get_bone_node(name) 可挂接道具。set_bone_offset(name, Transform2D(angle, position)) 添加骨骼局部偏移，角度为弧度、Y 向下。clear_offsets() 还原。
 - set_input(name, value) 修改直接绑定的骨骼通道，clear_inputs() 回到动画值。auto_transitions = true 时还会按动作转场条件切换动作，默认关闭。
 
-原始贴图、网格、蒙皮权重、绘制顺序与形变数据放在 Rig 中。复杂约束、参数驱动和物理结果按 60 Hz 及关键点转换为局部姿态。
-插值、切换、混合和顶点变形由游戏逐次计算。运行中修改输入对局部变换增量生效，未重新求解 IK、修正动作、碰撞或弹簧。动态跨零缩放与受约束骨骼的输入效果可能存在差异。
+原始贴图、网格、蒙皮权重、绘制顺序与形变数据放在 Rig 中。局部动画按所选采样率及关键点存储。Rig/skeleton.json 中 constraints.mode 标明是否实时解算。
+插值、切换、混合和顶点变形由游戏逐次计算。live 模式可用 set_ik_target("约束名", Vector2(x,y)) 指定角色局部目标，clear_ik_targets() 恢复。混合 IK、变换与弹簧按优先级实时更新。可用 set_wind("约束名", 数值) 施加风力，clear_wind() 恢复，跳转时按当前输入重建。实时包版本 2 按七个局部通道存储，需使用包内配套 player.gd。sampled 模式保留整组求解结果，上述接口返回 false。动态跨零缩放与受约束骨骼的输入效果可能存在差异。
 导出对象是单角色，舞台镜头、音频文件、后期与多人合成需在游戏中另接。
 
 ## 自动验收

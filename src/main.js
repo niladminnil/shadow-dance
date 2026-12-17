@@ -1,4 +1,5 @@
 // 影舞 — 应用入口
+import { layerCandidates, rigLayers } from './editor/layer-rig.js'
 import { State } from './editor/state.js'
 import { Viewport } from './editor/viewport.js'
 import { Timeline } from './editor/timeline.js'
@@ -19,6 +20,12 @@ import { Assets } from './core/assets.js'
 import { recommendSkinLayers } from './core/appearance.js'
 import { desktopPreferences } from './ui/desktop-preferences.js'
 import { installBoneDisplay } from './ui/bone-display.js'
+import { initializeTheme, installThemePicker, themeMessages } from './ui/themes.js'
+import { deskMessages } from './i18n/desks.js'
+import { showRoleRig } from './ui/role-rig.js'
+import { installDesks } from './ui/production-desks.js'
+import { installWorkspace } from './ui/workspace.js'
+import { installTimelineChrome } from './ui/timeline-chrome.js'
 import { createDstImportController } from './ui/dst-import.js'
 import { showSkinCompose } from './ui/skin-compose.js'
 import { createExportDestination } from './ui/export-destination.js'
@@ -30,9 +37,10 @@ import { canvasWorkflowMessages } from './i18n/canvas-workflow.js'
 import { timelineWorkflowMessages } from './i18n/timeline-workflow.js'
 import { localizeFormat, localizedFormatError } from './i18n/formats.js'
 
-const t = createTranslator({ ...workspaceMessages, ...canvasWorkflowMessages, ...timelineWorkflowMessages, ...skinComposeMessages, ...studioMessages })
+const t = createTranslator({ ...deskMessages, ...workspaceMessages, ...canvasWorkflowMessages, ...timelineWorkflowMessages, ...skinComposeMessages, ...studioMessages, ...themeMessages })
+await initializeTheme(desktopPreferences)
 translateStatic(document, t)
-const appVersion = '0.7.0'
+const appVersion = '0.8.4'
 document.querySelector('.brand-ver').textContent = 'v' + appVersion
 
 const templates = [
@@ -194,15 +202,15 @@ const app = {
       const saved = await saveProject(state, { download: false })
       return { blob: new Blob([saved.text], { type: 'application/json' }), savedRevision: saved.revision }
     }),
-  exportSpine: async (version) => {
+  exportSpine: async (version, binary=false) => {
     const revision=state.revision
     const report=spineExportReport(state.doc,version)
-    if (!report.lossless && !await studio.confirmReport('Spine '+version,report)) return
+    if (!report.lossless && !await studio.confirmReport('Spine '+version+(binary?' SKEL':''),report)) return
     return exportFolder('Spine 导出失败：',
-      `${state.projectName || 'skeleton'}-spine${version.split('.').slice(0,2).join('')}.zip`, async () => {
+      `${state.projectName || 'skeleton'}-spine${version.split('.').slice(0,2).join('')}${binary?'-skel':''}.zip`, async () => {
         if (state.revision!==revision) throw new Error(t('选择保存位置时切换了工程，请重新导出。'))
         state.emit('toast', { text: t('正在准备导出文件…') })
-        return (await exportSpine(state, version, { download: false })).files
+        return (await exportSpine(state, version, { download: false, format:binary?'skel':'json', omitStudio:!report.lossless })).files
       })
   },
   exportDst: () => exportFile('饥荒动画导出失败：', (state.projectName || 'anim') + '.zip',
@@ -284,6 +292,7 @@ const app = {
   browseLocal: (path) => openLocalBrowser(path),
   saveLocal: () => openSaveLocal(),
   pathAudit: () => showPathAudit(),
+  showRoleRig: () => showRoleRig({state,modal,t,panels}),
   editSlice: (regionName = null) => {
     let session = null
     if (typeof regionName === 'string' && regionName) {
@@ -297,7 +306,7 @@ const app = {
       state.emit('toast', { text: (session && session.error) || t('先在资源面板选中一个切片，或选中插槽'), type: 'err' })
       return
     }
-    if (sliceEditor) sliceEditor.open(session)
+    if (sliceEditor) {sliceEditor.open(session);app.onPaintOpen?.()}
   },
 }
 
@@ -493,6 +502,7 @@ function updateAnimSelect() {
 
 function updateTitle() {
   const st = docStats(state.doc)
+  $('sheet-name').textContent = (state.projectName || t('未命名')) + (state.dirty ? ' •' : '')
   document.title = t("{arg1}{arg2} — 影舞 v{version}（{bones} 骨 / {slots} 槽 / {animations} 动画）", { arg1: state.projectName || t('未命名'), arg2: state.dirty ? ' •' : '', version: appVersion, bones: st.bones, slots: st.slots, animations: st.animations })
   $('status-left').textContent = t("{arg1} · {bones} 骨骼 · {slots} 插槽 · {animations} 动画{arg5}", { arg1: state.projectName || t('未命名'), bones: st.bones, slots: st.slots, animations: st.animations, arg5: state.dirty ? t(' · 未保存') : '' })
   $('status-right').textContent = t("缩放 {arg1}% · {length} 区域 / {arg3} 图片", { arg1: Math.round(state.cam.zoom * 100), length: state.assets.regionList.length, arg3: state.assets.imageList.length })
@@ -546,6 +556,7 @@ const MENUS = {
     { label: (state.view.cleanPreview ? '✓ ' : '　') + t('纯净预览'), shortcut: 'V', action: toggleCleanPreview },
     { label: t('100% 缩放'), action: () => { state.cam.zoom = 1; state.emit('cam') } },
     { label: t('画布背景…'), action: showCanvasBackground },
+    { label: t('界面主题')+'…', action: ()=>$('btn-theme').click() },
     { label: t('骨骼外观')+'…', action: ()=>$('bone-display').click() },
     { sep: true },
     { label: (state.view.boneMode === 'all' ? '✓ ' : '　') + t('骨骼显示：全部'), action: () => setCanvasOption('boneMode', 'all') },
@@ -575,7 +586,9 @@ const MENUS = {
   export: () => [
     { label: t('Spine 3.8 JSON + atlas（文件夹）'), action: () => app.exportSpine('3.8.75') },
     { label: t('Spine 4.2 JSON + atlas（文件夹）'), action: () => app.exportSpine('4.2.0') },
+    { label: 'Spine 4.2 SKEL + atlas', action: () => app.exportSpine('4.2.0',true) },
     { label: 'Spine 4.3 JSON + atlas', action: () => app.exportSpine('4.3.0') },
+    { label: 'Spine 4.3 SKEL + atlas', action: () => app.exportSpine('4.3.13',true) },
     ...studio.exports(),
     { sep: true },
     { label: t('Spriter SCML（.scml + 图片）'), action: () => app.exportScml() },
@@ -592,6 +605,9 @@ const MENUS = {
     { label: t('当前帧 PSD（含换皮参数）…'), action: () => app.exportFramePsd() },
   ],
   anim: () => [
+    { label:t('图层自动绑骨…'), action:showLayerRig },
+    { label:t('部位与轮廓绑骨…'), action:app.showRoleRig },
+    { sep:true },
     { label: t('新建动画'), action: () => { state.addAnimation(); panels.renderAll(); updateAnimSelect() } },
     { label: t('复制当前动画'), action: () => { if (state.animName) { state.duplicateAnimation(state.animName); panels.renderAll(); updateAnimSelect() } } },
     { label: t('重命名当前动画…'), action: () => { if (state.animName) { const n = prompt(t('重命名动画'), state.animName); if (n) { state.renameAnimation(state.animName, n); panels.renderAll(); updateAnimSelect() } } } },
@@ -604,6 +620,9 @@ const MENUS = {
   ],
   studio: studio.menu,
   help: () => [
+    { label:t('入门指引'), action:()=>desks.tour() },
+    { label:t('命令'), shortcut:'Ctrl+K', action:()=>desks.search() },
+    { label:t('自定义快捷键'), action:()=>desks.bindings() },
     { label: t('快捷键与操作…'), action: () => showHelp() },
     { label: t('格式兼容性说明…'), action: () => showCompat() },
     { label: t('路径约束自检…'), action: () => app.pathAudit() },
@@ -748,7 +767,7 @@ $('brush-open-slice').onclick = () => app.editSlice()
 function syncViewButtons() {
   const mode = state.view.boneMode || 'all'
   const bb = $('btn-show-bones')
-  bb.textContent = { all: t('骨骼'), sel: t('骨骼链'), none: t('骨骼已隐藏') }[mode]
+  $('bone-mode-name').textContent = { all: t('骨骼'), sel: t('骨骼链'), none: t('骨骼已隐藏') }[mode]
   bb.setAttribute('aria-label', t('骨骼显示：') + { all: t('全部'), sel: t('仅选中链'), none: t('隐藏') }[mode])
   setPressed(bb, mode !== 'none')
   setPressed($('btn-show-mesh'), state.view.showMesh)
@@ -808,6 +827,14 @@ document.querySelectorAll('#toolbar button[data-tool]').forEach((b) => {
   b.onclick = () => selectTool(b.dataset.tool)
 })
 installBoneDisplay($('bone-display'),state,viewport,t,desktopPreferences)
+installTimelineChrome()
+const workspace = installWorkspace(t)
+installThemePicker($('btn-theme'), t, desktopPreferences, {
+  redraw() { workspace.sync(); viewport.draw(); timeline.draw() },
+  bones() { $('bone-display').click() },
+  background: showCanvasBackground,
+  warn(text) { state.emit('toast',{text,type:'err'}) },
+})
 $('btn-show-bones').onclick = () => {
   const mode = state.view.boneMode || 'all'
   setCanvasOption('boneMode', mode === 'all' ? 'sel' : mode === 'sel' ? 'none' : 'all')
@@ -1129,6 +1156,7 @@ $('btn-language').onclick = () => {
 
 onLocaleChange(() => {
   translateStatic(document, t)
+  workspace.sync()
   dstImport.updateResume()
   $('toast-root').replaceChildren()
   panels.renderAll()
@@ -1143,10 +1171,11 @@ onLocaleChange(() => {
 
 function showCanvasBackground() {
   const current = state.view.canvasBackground
+  const themeColor = normalizeCanvasBackground(getComputedStyle($('viewport')).getPropertyValue('--stage')) || THEME_CANVAS_BACKGROUND
   const selected = CANVAS_BACKGROUND_PRESETS.find((preset) => preset.color === current)?.id || 'custom'
   const choices = CANVAS_BACKGROUND_PRESETS.map(({ id, label, color }) => {
     const checker = CANVAS_BACKGROUND_CHECKERS[id]
-    const swatch = checker ? `--swatch:${checker[0]};--swatch-alt:${checker[1]}` : `--swatch:${color || THEME_CANVAS_BACKGROUND}`
+    const swatch = checker ? `--swatch:${checker[0]};--swatch-alt:${checker[1]}` : `--swatch:${color || themeColor}`
     return `
     <label class="canvas-background-choice">
       <input type="radio" name="canvas-background" value="${id}" ${selected === id ? 'checked' : ''}>
@@ -1173,7 +1202,7 @@ function showCanvasBackground() {
   const picker = m.root.querySelector('#canvas-background-color')
   const hex = m.root.querySelector('#canvas-background-hex')
   const status = m.root.querySelector('#canvas-background-status')
-  hex.value = picker.value = normalizeCanvasBackground(current) || THEME_CANVAS_BACKGROUND
+  hex.value = picker.value = normalizeCanvasBackground(current) || themeColor
   const clearError = () => {
     hex.removeAttribute('aria-invalid')
     status.textContent = ''
@@ -1268,7 +1297,7 @@ function showCompat() {
     width: 700,
     html: `
       <h4>${escapeHtml(t("已支持"))}</h4>
-      <p><b>Spine 3.8–4.3 JSON / SKEL + atlas</b> · JSON + atlas → 3.8 / 4.2 / 4.3</p>
+      <p><b>Spine 3.8–4.3 JSON / SKEL + atlas</b> · JSON + atlas → 3.8 / 4.2 / 4.3 · SKEL + atlas → 4.2 / 4.3</p>
       <p><b>Spriter SCML</b>${escapeHtml(t("：读取骨骼与精灵物件、动画时间轴、多动作组；导出可重新导入 Spriter 的 SCML + 图片文件（beta）。"))}</p>
       <p><b>SVG / PNG / JPG / WebP / GIF</b>${escapeHtml(t("：SVG 按图形拆分骨骼 + 贴图；图片进入资源库，双击即可挂到骨骼上。"))}</p>
       <p><b>FLA / XFL</b>${escapeHtml(t("：读取位图图层的位图实例与关键帧（beta）。"))}</p>
@@ -1419,6 +1448,29 @@ function showPathAudit() {
     html: html + '<p class="muted">闭合曲线和符合条件的 4.x 开放曲线按贝塞尔路径求解。其他可用路径按折线近似。</p>',
     actions: [{ label: t('关闭') }],
   })
+}
+
+function showLayerRig() {
+  const slots = layerCandidates(state)
+  if (!slots.length) {
+    state.emit('toast',{text:t('请先导入分层 PSD 或独立图片，关闭网格纵向翻转。'),type:'err'})
+    return
+  }
+  const selection = slots.includes(state.sel.slot) ? state.sel.slot : null
+  const dlg = modal({title:t('图层自动绑骨…'),width:480,
+    html:'<p>'+escapeHtml(t('保留原组层级和贴图。长图层生成可弯曲的双骨网格，短图层生成单骨网格。'))+'</p><select id="rig-range"></select> <select id="rig-type"></select><p role="status"></p>',
+    actions:[{label:t('取消')},{label:t('生成骨骼与权重'),keep:true,action:()=>{
+      try {
+        const report=rigLayers(state,{slots:range.value==='all'?slots:[selection],mode:type.value})
+        dlg.close()
+        panels.renderAll()
+        state.emit('toast',{text:t('已绑定 {n} 个图层，生成 {b} 根骨骼',{n:report.layers,b:report.bones})})
+      } catch(e) { dlg.root.querySelector('[role=status]').textContent=e.message }
+    }}]})
+  const range=dlg.root.querySelector('#rig-range'), type=dlg.root.querySelector('#rig-type')
+  if(selection) range.add(new Option(selection,'one'))
+  range.add(new Option(t('全部可绑定图层')+' · '+slots.length,'all'))
+  for (const [value,label] of [['auto','按长宽比'],['rigid','单骨'],['bend','双骨']]) type.add(new Option(t(label),value))
 }
 
 function showAbout() {  modal({
@@ -1597,6 +1649,9 @@ async function boot() {
   surfaces.observe($('tl-body'))
   requestAnimationFrame(loop)
 }
+
+const desks=await installDesks({state,t,app,studio,panels,viewport,timeline,sliceEditor,selectTool,focusSelection,
+  bind:showLayerRig,menus:MENUS,bridge:desktopPreferences,modal})
 
 // 调试入口
 window.OSSA = { state, panels, timeline, viewport, app, renderer, studio }

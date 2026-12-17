@@ -1,4 +1,6 @@
 // 萤火 — 页面内无头 API（在 ?headless=1 的页面里安装 window.__headless）
+import {expandRecipe} from './recipe.js'
+import {runWorkflow,workflowTool} from './workflow.js'
 import { Renderer } from '../render/renderer.js'
 import { RenderService } from './render-service.js'
 import { loadLocalBundle } from '../editor/io.js'
@@ -41,10 +43,17 @@ class WebGLRenderService extends RenderService {
     this.renderer.begin(cam, { w: W, h: H }, bg)
     this.renderer.drawSkeleton(state.skel, state.assets, { showImages: true, hidden: state.hiddenSlots, meshFlipV: spec.meshFlipV ?? state.meshFlipV })
     this.renderer.flush()
+    let opaquePixels
+    if (spec.countPixels) {
+      const gl=this.renderer.gl, pixels=new Uint8Array(W*H*4)
+      gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+      opaquePixels=0
+      for(let i=3;i<pixels.length;i+=4) if(pixels[i]) opaquePixels++
+    }
     const blob = await new Promise((res) => this.renderer.canvas.toBlob(res, 'image/png'))
     this.renderer.resize()
     const png = new Uint8Array(await blob.arrayBuffer())
-    return { png, width: W, height: H, bbox: b, zoom, canvas: this.renderer.canvas }
+    return { png, opaquePixels, width: W, height: H, bbox: b, zoom, canvas: this.renderer.canvas }
   }
 }
 
@@ -69,6 +78,26 @@ export function installHeadlessApi() {
     async ping() { return { ok: true, renderer: 'webgl' } },
     async exec({ name, args = {}, dryRun = false, txn }) {
       const active = activeWorkspace(txn)
+      if (name===workflowTool.name) {
+        if (args.extension) args=expandRecipe(args)
+        const before=snapshotDoc(active.state)
+        const contentHash=await sha256(stableStringify(before))
+        if (args.expectedHash!=null && args.expectedHash!==contentHash) throw conflict('stale workflow input')
+        try {
+          const {candidate,report}=await runWorkflow(active,args,async(state,spec)=>{
+            const rendered=await service.renderFrame({...spec,state,countPixels:true})
+            return {...spec,opaquePixels:rendered.opaquePixels,pixelHash:await sha256(rendered.png)}
+          })
+          const after=snapshotDoc(candidate.state)
+          const response={name,dryRun,write:true,result:report,diff:diffDoc(before,after),
+            contentHash,contentHashAfter:await sha256(stableStringify(after))}
+          if (!dryRun) {
+            if (txn) transaction.workspace=candidate
+            else workspace=candidate
+          }
+          return response
+        } finally {renderer.dropTextures()}
+      }
       const command = Object.hasOwn(active.commands, name) ? active.commands[name] : null
       if (!command) throw Object.assign(new Error('unknown command: ' + name), { code: 'UNKNOWN_COMMAND' })
       if (txn && command.external && !dryRun) throw conflict('disk writes require a committed project')
@@ -132,7 +161,7 @@ export function installHeadlessApi() {
         animations: Object.keys(state.doc.animations || {}),
         anim: state.animName,
         time: state.time,
-        contentHash: await sha256(stableStringify(state.doc)),
+        contentHash: await sha256(stableStringify(snapshotDoc(state))),
       }
     },
     async sceneQuery({ depth = 2, select = null, txn } = {}) {
@@ -178,7 +207,7 @@ export function installHeadlessApi() {
       return activeWorkspace(txn).commands['doc.validate'].run({ version })
     },
     async tools() {
-      return Object.entries(workspace.commands).map(([name, c]) => ({ name, write: !!c.write, editsSession: !!c.editsSession, schema: c.schema }))
+      return [workflowTool,...Object.entries(workspace.commands).map(([name, c]) => ({ name, write: !!c.write, editsSession: !!c.editsSession, schema: c.schema }))]
     },
   }
   window.__headless = api

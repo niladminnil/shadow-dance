@@ -21,6 +21,7 @@ precision mediump float;
 uniform sampler2D u_tex;
 uniform vec3 u_dark;
 uniform bool u_pagePma;
+uniform bool u_fxPma;
 in highp vec2 v_uv;
 in vec4 v_color;
 out vec4 outColor;
@@ -29,6 +30,7 @@ void main() {
   if (u_pagePma) t.rgb = t.a > 0.0 ? clamp(t.rgb / t.a, 0.0, 1.0) : vec3(0.0);
   // 单色（dark=0）时退化为乘法着色；双色染色把透明区域往 dark 拉，与 Spine 的 two-color tint 观感一致
   outColor = vec4(t.rgb * v_color.rgb + u_dark * (1.0 - t.a), t.a * v_color.a);
+  if (u_fxPma) outColor.rgb *= outColor.a;
 }`
 
 const BLEND = {
@@ -102,8 +104,15 @@ export class Renderer {
       proj: gl.getUniformLocation(this.prog, 'u_proj'),
       tex: gl.getUniformLocation(this.prog, 'u_tex'),
       dark: gl.getUniformLocation(this.prog, 'u_dark'),
+      fxPma: gl.getUniformLocation(this.prog, 'u_fxPma'),
       pagePma: gl.getUniformLocation(this.prog, 'u_pagePma'),
     }
+    // WebGL2 sampler state is local to a draw, so the same image can also be a clamped sprite.
+    this.trailSampler = gl.createSampler()
+    gl.samplerParameteri(this.trailSampler, gl.TEXTURE_WRAP_S, gl.REPEAT)
+    gl.samplerParameteri(this.trailSampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.samplerParameteri(this.trailSampler, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.samplerParameteri(this.trailSampler, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     this.textures = new Map()
     this.checkerBackgrounds = new Map()
     this.whiteTex = this._makeWhite()
@@ -384,7 +393,14 @@ export class Renderer {
     const d = this.curDark || [0, 0, 0]
     gl.uniform3f(this.uniforms.dark, d[0], d[1], d[2])
     gl.uniform1i(this.uniforms.pagePma, this.curPagePma ? 1 : 0)
+    // Multiply and screen use coverage-scaled RGB. Keep normal and additive
+    // straight-alpha. Separate alpha preserves soft edges on transparent exports.
+    const fxPma=this.fxPass&&(this.curBlend==='multiply'||this.curBlend==='screen')
+    if(fxPma)gl.uniform1i(this.uniforms.fxPma,1)
+    if(this.fxPass&&!this.opaqueBackground)gl.blendFuncSeparate(...BLEND[this.curBlend],gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
     gl.drawElements(gl.TRIANGLES, this.icount, gl.UNSIGNED_INT, 0)
+    if(fxPma)gl.uniform1i(this.uniforms.fxPma,0)
+    if(this.fxPass&&!this.opaqueBackground)this._setBlend(this.curBlend)
     gl.bindVertexArray(null)
     this.stats.drawCalls++
     this.stats.vertices += this.vcount
@@ -436,26 +452,66 @@ export class Renderer {
     return assets.resolve(att.path || att.__name || '')
   }
 
-  drawParticles({emitter:p,particles}, assets) {
+  drawParticleLayer(groups,assets,time) {
+    if(!groups?.length)return
+    this.flush()
+    const before=this.stats.drawCalls
+    this.fxPass=true
+    try{
+      // Never reorder. setState flushes at texture/blend transitions. The layer
+      // boundary isolates stencil ranges, slots and the transparent alpha policy.
+      for(const group of groups)this.drawParticles(group,assets,time)
+      this.flush()
+    }finally{
+      this.fxPass=false
+      this.stats.fxDraws+=this.stats.drawCalls-before
+    }
+  }
+
+  drawParticles({emitter:p,particles,ribbon}, assets, time) {
+    const blend=p.blend
+    if(ribbon){
+      const entry=p.trailImage&&assets?.images?.get(p.trailImage)
+      const custom=entry?.kind!=='region'&&entry?.image
+      const image=custom?entry:particleSprite('ribbon-'+p.trailMaterial)
+      this.setState(this.textureFor(image,assets),blend,[0,0,0])
+      if(custom){
+        this.flush()
+        this.gl.bindSampler(0,this.trailSampler)
+      }
+      try{
+        const offset=(time*p.uvSpeed)%1
+        for(let i=0;i<ribbon.length;i++){
+          const pt=ribbon[i],{x,y,dx,dy}=pt,base=this.vcount
+          const u=custom?pt.u*p.uvRepeat+offset:pt.u
+          this.pushVertex(x+dx,y+dy,u,0,pt)
+          this.pushVertex(x-dx,y-dy,u,1,pt)
+          if(i)for(const j of [-2,-1,0,0,-1,1])this.pushIndex(base+j)
+        }
+        if(custom)this.flush()
+      }finally{
+        if(custom)this.gl.bindSampler(0,null)
+      }
+    }
+    if(!particles.length)return
+    if(p.halo)this.drawParticleSprites(particles,particleSprite('glow'),'additive',assets,p.halo)
     const entry=p.image && (assets?.images?.get(p.image)||assets?.resolve(p.image))
     const image=entry?.kind!=='region' && entry?.image ? entry : particleSprite(p.shape)
+    this.drawParticleSprites(particles,image,blend,assets,0,!!p.originalColor&&image===entry)
+  }
+  drawParticleSprites(particles,image,blend,assets,halo,original=false){
     const aspect=image.image.width/Math.max(1,image.image.height)
-    const blend=p.blend==='additive'?'additive':'normal'
-    this.setState(this.textureFor(image,assets),blend)
-    this.flush()
-    // Separate alpha avoids squaring smooth falloffs on transparent video/PNG layers.
-    if(!this.opaqueBackground) this.gl.blendFuncSeparate(...BLEND[blend],this.gl.ONE,this.gl.ONE_MINUS_SRC_ALPHA)
+    this.setState(this.textureFor(image,assets),blend,[0,0,0])
     for(const point of particles){
-      const {x,y,size,angle}=point
+      const {x,y}=point, size=halo?point.size*3:point.size, angle=halo?0:point.angle
+      const color=halo?{...point,a:point.a*halo}:original?{r:1,g:1,b:1,a:point.a}:point
       const c=Math.cos(angle),s=Math.sin(angle),base=this.vcount
       for(const [u,v] of REGION_UVS){
         const dx=(u-.5)*size*Math.min(1,aspect),dy=(.5-v)*size*Math.min(1,1/aspect)
-        this.pushVertex(x+dx*c-dy*s,y+dx*s+dy*c,u,v,point)
+        this.pushVertex(x+dx*c-dy*s,y+dx*s+dy*c,u,v,color)
       }
       for(const i of [0,1,2,2,3,0])this.pushIndex(base+i)
     }
-    this.flush()
-    if(!this.opaqueBackground)this._setBlend(blend)
   }
 
   // ---------------------------------------------------------------- 主绘制
@@ -465,17 +521,23 @@ export class Renderer {
     const hidden = opts.hidden || null
     const clips = []
     const order = skel.drawOrder || []
-    const fx = showImages ? sampleParticles(skel,opts.particles) : []
+    const usage={}
+    const fx = showImages ? sampleParticles(skel,opts.particles,usage) : []
+    this.stats.fxAllocated=usage.used||0
+    this.stats.fxLimited=usage.truncated||false
+    this.stats.fxDraws=0
     this.stats.particles=0
+    this.stats.ribbons=0
     const layers=new Map()
     for(const group of fx){
       this.stats.particles+=group.particles.length
+      if(group.ribbon)this.stats.ribbons++
       const p=group.emitter
       const layer=p.layer==='slot'&&skel.slotByName.has(p.slot)?p.slot:p.layer==='behind'?-1:-2
       if(!layers.has(layer))layers.set(layer,[])
       layers.get(layer).push(group)
     }
-    for(const group of layers.get(-1)||[])this.drawParticles(group,assets)
+    this.drawParticleLayer(layers.get(-1),assets,skel.time)
     for (let di = 0; di < order.length; di++) {
       const slot = skel.slots[order[di]]
       if (!slot) continue
@@ -493,7 +555,7 @@ export class Renderer {
       if (showImages && att && att.type !== 'clipping') {
         this.drawAttachment(skel, slot, att, assets, opts)
       }
-      if(layers.has(slot.name))for(const group of layers.get(slot.name))this.drawParticles(group,assets)
+      if(layers.has(slot.name))this.drawParticleLayer(layers.get(slot.name),assets,skel.time)
       // Spine 语义：裁剪范围含 end 槽本身，所以在画完 end 槽之后再收栈
       for(let i=clips.length-1;i>=0;i--) if(clips[i].endIndex===slot.index) {
         this.flush()
@@ -505,7 +567,7 @@ export class Renderer {
     this.flush()
     gl.stencilMask(0xff)
     gl.disable(gl.STENCIL_TEST)
-    for(const group of layers.get(-2)||[])this.drawParticles(group,assets)
+    this.drawParticleLayer(layers.get(-2),assets,skel.time)
   }
 
   /** 写/擦模板缓冲：掩膜几何必须立刻 flush，不能混进正常绘制批次 */

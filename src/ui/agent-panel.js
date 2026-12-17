@@ -11,6 +11,7 @@ const t = createTranslator(agentMessages)
 const STORAGE_KEY = 'firefly.huowan.settings'
 const DEFAULTS = { baseURL: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '', proxy: true, rememberKey: false }
 const TOOL_NAMES = {
+  'motion.direct':'动作编排','rig.contour':'部位与轮廓绑骨',
   'project.info': '查看工程概览', 'doc.validate': '检查工程结构', 'scene.query': '查看场景',
   'bone.create': '新建骨骼', 'bone.update': '调整骨骼', 'bone.delete': '删除骨骼',
   'slot.create': '新建插槽', 'slot.delete': '删除插槽', 'slot.rename': '重命名插槽',
@@ -117,7 +118,9 @@ export function mountAgentPanel(state) {
   launch.type = 'button'
   launch.classList.add('ai-launch')
   const updateLaunch = () => {
+    const mark = launch.querySelector('.ws-glyph')
     launch.textContent = t('AI 助手')
+    if (mark) launch.prepend(mark)
     launch.title = t('打开 AI 助手')
   }
   updateLaunch()
@@ -534,7 +537,9 @@ export function mountAgentPanel(state) {
     const cmds = makeCommands(state)
     const executeCommand = createAssistantExecutor(state, cmds)
     const tools = Object.entries(cmds).map(([name, command]) => ({
-      name, write: Boolean(command.write), schema: command.schema, desc: TOOL_NAMES[name] ? toolLabel(name) : '',
+      name, write: Boolean(command.write), schema: command.schema, desc: name==='motion.direct' ? 'Create an editable new animation. Provide a new name and text such as "nod, wave, pause 0.5s, bow", or beats [{action,seconds,side,strength}]. Actions: wave, nod, bow, breathe, walk, run, jump, pause. Optional mapping from role to bone.' :
+        name==='rig.contour' ? 'Bind eligible single-image PSD layers to body roles and weighted contour meshes. Optional slots array.' :
+        TOOL_NAMES[name] ? toolLabel(name) : '',
     }))
     const session = { controller: new AbortController(), doc: state.doc, revision: state.revision }
     const { signal } = session.controller

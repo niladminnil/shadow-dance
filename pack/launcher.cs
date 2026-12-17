@@ -232,6 +232,37 @@ static class Program
         return window;
     }
 
+    // The viewer shares the editor's origin and profile, with no preference or file bridge.
+    static async void OpenMonitor(Form owner, CoreWebView2Environment environment, string address)
+    {
+        var viewer = new Form { Text = "Shadow Dance", ClientSize = new Size(900, 680),
+            MinimumSize = new Size(320, 240), BackColor = Color.FromArgb(15, 18, 26) };
+        var display = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = viewer.BackColor };
+        viewer.Controls.Add(display);
+        try
+        {
+            viewer.Show(owner);
+            await display.EnsureCoreWebView2Async(environment);
+            if (viewer.IsDisposed) return;
+            var core = display.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.NavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs args)
+            {
+                args.Cancel = args.Uri != address;
+            };
+            core.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs args) { args.Handled = true; };
+            core.WindowCloseRequested += delegate { if (!viewer.IsDisposed) viewer.Close(); };
+            core.Navigate(address);
+        }
+        catch (Exception e)
+        {
+            if (!viewer.IsDisposed) viewer.Dispose();
+            Log(e.ToString());
+        }
+    }
+
     static async void InitializeWebView(Form window)
     {
         var address = "http://127.0.0.1:" + port + "/";
@@ -257,9 +288,14 @@ static class Program
             {
                 args.Handled = true;
                 Uri destination;
-                if (args.IsUserInitiated && Uri.TryCreate(args.Uri, UriKind.Absolute, out destination) &&
-                    (destination.Scheme == "https" || destination.Scheme == "http"))
-                    OpenBrowser(destination.AbsoluteUri);
+                if (!args.IsUserInitiated || !Uri.TryCreate(args.Uri, UriKind.Absolute, out destination)) return;
+                if (destination.Scheme == "http" && destination.Host == "127.0.0.1" && destination.Port == port &&
+                    destination.AbsolutePath == "/src/ui/monitor.html" && Regex.IsMatch(destination.Fragment, "^#[a-f0-9-]{36}$"))
+                {
+                    OpenMonitor(window, environment, destination.AbsoluteUri);
+                    return;
+                }
+                if (destination.Scheme == "https" || destination.Scheme == "http") OpenBrowser(destination.AbsoluteUri);
             };
             DesktopPreferences.Attach(view, port, Path.GetDirectoryName(appDir), delegate(string savedLanguage)
             {

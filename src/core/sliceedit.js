@@ -3,6 +3,7 @@
 // 提交时：选中切片独立成页，原页其他区域不动；饥荒帧同步回写帧矩形/顶点/UV。
 import { buildAlphaMesh, regionToCanvas } from './automsh.js'
 import { normName } from './assets.js'
+import { composePaint, growPaint, loadPaint, paintSnapshot, paintTarget, restorePaint, savePaint, writable } from './paint-layers.js'
 import { DEG } from './math.js'
 
 const MAX_SIDE = 4096
@@ -68,14 +69,14 @@ export function createSliceSession(assets, att, opts = {}) {
   const w = Math.round(src.rect.w)
   const h = Math.round(src.rect.h)
   if (w > MAX_SIDE || h > MAX_SIDE) return { error: `切片宽度和高度不能超过 ${MAX_SIDE} 像素` }
-  const pad = Math.max(16, Math.min(128, Math.round(Math.max(w, h) * 0.35)))
+  const pad = opts.fixedSize ? 0 : Math.max(16, Math.min(128, Math.round(Math.max(w, h) * 0.35)))
   const canvasW = Math.min(MAX_SIDE, w + pad * 2)
   const canvasH = Math.min(MAX_SIDE, h + pad * 2)
   const left = Math.round((canvasW - w) / 2)
   const top = Math.round((canvasH - h) / 2)
 
   const canvas = canvasOf(canvasW, canvasH)
-  const ctx = canvas.getContext('2d')
+  const ctx = canvas.getContext('2d',{willReadFrequently:true})
   const sourceSurface = (src.page || src.image).image
   try {
     if (src.mode === 'region') ctx.drawImage(regionToCanvas(src.region, src.page).canvas, left, top)
@@ -105,17 +106,19 @@ export function createSliceSession(assets, att, opts = {}) {
     dirty: false,
     grew: false,
     maxSide: MAX_SIDE,
+    fixedSize: !!opts.fixedSize,
   }
+  loadPaint(session,(src.image||src.page).paint)
   try { session.base = snapshot(session) } catch { return { error: '无法读取切片像素' } }
   return session
 }
 
-export function snapshot(session) {
+export function snapshot(session,pixelStroke=false) {
   const ctx = session.canvas.getContext('2d')
   return {
     width: session.canvas.width,
     height: session.canvas.height,
-    data: ctx.getImageData(0, 0, session.canvas.width, session.canvas.height),
+    ...(session.layers ? paintSnapshot(session,pixelStroke) : {data: ctx.getImageData(0, 0, session.canvas.width, session.canvas.height)}),
     original: { ...session.original },
     pivot: { ...session.pivot },
     used: { ...session.used },
@@ -125,25 +128,31 @@ export function snapshot(session) {
 
 function restore(session, snap) {
   session.sampledStroke = null
-  session.canvas.width = snap.width
-  session.canvas.height = snap.height
-  session.canvas.getContext('2d').putImageData(snap.data, 0, 0)
+  if(snap.layers)restorePaint(session,snap)
+  else {
+    if(session.layers){session.layers=null;session.canvas=canvasOf(snap.width,snap.height)}
+    session.canvas.width = snap.width
+    session.canvas.height = snap.height
+    session.canvas.getContext('2d').putImageData(snap.data, 0, 0)
+  }
   session.original = { ...snap.original }
   session.pivot = { ...snap.pivot }
   session.used = { ...snap.used }
   session.dirty = snap.dirty
 }
 
-export function beginStroke(session) {
+export function beginStroke(session,pixelStroke=false) {
   session.sampledStroke = null
-  session.history.push(snapshot(session))
-  const max = session.canvas.width * session.canvas.height > 1024 * 1024 ? 4 : 12
+  session.history.push(snapshot(session,pixelStroke))
+  const area=session.canvas.width*session.canvas.height
+  const max=session.layers ? Math.max(2, Math.min(16, Math.floor(48*1024*1024/area))) : area > 1024 * 1024 ? 4 : 12
   if (session.history.length > max) session.history.shift()
   session.redo.length = 0
 }
 
 export function endStroke(session) {
   session.sampledStroke = null
+  composePaint(session)
   session.dirty = true
 }
 
@@ -172,22 +181,26 @@ export function resetSession(session) {
 
 /** 画布向某方向扩展，返回是否扩展成功 */
 function expandCanvas(session, dl, dt, dr, db) {
+  if (session.fixedSize) return null
   dl = Math.max(0, Math.round(dl)); dt = Math.max(0, Math.round(dt))
   dr = Math.max(0, Math.round(dr)); db = Math.max(0, Math.round(db))
   if (!dl && !dt && !dr && !db) return null
   const nw = session.canvas.width + dl + dr
   const nh = session.canvas.height + dt + db
   if (nw > session.maxSide || nh > session.maxSide) return null
-  const old = copyCanvas(session.canvas)
-  session.canvas.width = nw
-  session.canvas.height = nh
-  const ctx = session.canvas.getContext('2d')
-  ctx.clearRect(0, 0, nw, nh)
-  ctx.drawImage(old, dl, dt)
+  if(session.layers){
+    if(!growPaint(session,nw,nh,dl,dt))return null
+  }else{
+    const old = copyCanvas(session.canvas)
+    session.canvas.width = nw
+    session.canvas.height = nh
+    const ctx = session.canvas.getContext('2d')
+    ctx.drawImage(old, dl, dt)
+  }
   session.original.x += dl; session.original.y += dt
   session.pivot.x += dl; session.pivot.y += dt
   session.used.x += dl; session.used.y += dt
-  if (session.base) {
+  if (session.base && !session.layers) {
     session.base.width = nw
     session.base.height = nh
     // base 的 ImageData 需要同步平移，恢复原始时保持位置
@@ -205,6 +218,7 @@ function expandCanvas(session, dl, dt, dr, db) {
 }
 
 function ensureRoom(session, x, y, radius) {
+  if(session.selection||session.editMask||session.layers?.[session.active].alphaLock)return null
   const margin = 6
   let dl = 0, dt = 0, dr = 0, db = 0
   if (x - radius < margin) dl = Math.max(32, Math.ceil(margin + radius - x))
@@ -216,6 +230,7 @@ function ensureRoom(session, x, y, radius) {
 
 /** 一次把整条笔画的包围盒扩够，避免逐点扩边时坐标反复错位。 */
 function ensureBox(session, x0, y0, x1, y1, halfWidth, halfHeight = halfWidth) {
+  if(session.selection||session.editMask||session.layers?.[session.active].alphaLock)return null
   const margin = 6
   const minX = Math.min(x0, x1) - halfWidth, maxX = Math.max(x0, x1) + halfWidth
   const minY = Math.min(y0, y1) - halfHeight, maxY = Math.max(y0, y1) + halfHeight
@@ -242,7 +257,7 @@ export function brushRadius(brush, pressure) {
 
 function sampledTip(brush) {
   const tip = brush.tip
-  if (brush.eraser || !tip || !(tip.mask instanceof Uint8Array)) return null
+  if (brush.effect || brush.eraser || !tip || !(tip.mask instanceof Uint8Array)) return null
   const { width, height } = tip
   if (!Number.isInteger(width) || width < 1 || width > MAX_SIDE ||
       !Number.isInteger(height) || height < 1 || height > MAX_SIDE || tip.mask.length !== width * height) return null
@@ -306,6 +321,21 @@ function brushAlpha(brush, pressure) {
   return clamp(op * flow * (brush.pressureOpacity === false ? 1 : 0.15 + 0.85 * p), 0, 1)
 }
 
+function startDab(session,eraser){
+  const ctx=paintTarget(session).getContext('2d')
+  ctx.save()
+  if(session.selection){
+    const {x,y,w,h}=session.selection
+    ctx.beginPath()
+    ctx.rect(x,y,w,h)
+    ctx.clip()
+  }
+  ctx.globalCompositeOperation=eraser?'destination-out':!session.editMask&&session.layers?.[session.active].alphaLock?'source-atop':'source-over'
+  return ctx
+}
+function canPaint(s,brush){
+  return writable(s)&&!(brush.eraser&&s.layers?.[s.active].alphaLock&&!s.editMask)
+}
 function drawSampledDab(session, ctx, tip, surface, brush, x, y, pressure) {
   const { width, height } = tipFootprint(tip, brushRadius(brush, pressure) * 2)
   const left = x - width / 2, top = y - height / 2
@@ -338,9 +368,7 @@ function stampSampledLine(session, x0, y0, x1, y1, p0, p1, brush, tip) {
   let traveled = continuous ? previous.traveled : 0
   let dabPressure = continuous ? previous.dabPressure : startPressure
   const surface = sampledSurface(tip, brush.color)
-  const ctx = session.canvas.getContext('2d')
-  ctx.save()
-  ctx.globalCompositeOperation = 'source-over'
+  const ctx=startDab(session,false)
   ctx.imageSmoothingEnabled = true
   if (!continuous) drawSampledDab(session, ctx, tip, surface, brush, startX, startY, startPressure)
   if (distance > 0) {
@@ -373,14 +401,38 @@ function stamp(session, x, y, pressure, brush) {
     // 到达画布上限仍然画，避免手感断掉
     if (x < -radius || y < -radius || x > session.canvas.width + radius || y > session.canvas.height + radius) return false
   }
-  const ctx = session.canvas.getContext('2d')
+  const ctx=startDab(session,brush.eraser)
   const alpha = brushAlpha(brush, pressure)
   const eraser = !!brush.eraser
   const hardness = clamp(brush.hardness == null ? 0.65 : brush.hardness, 0, 1)
-  ctx.save()
-  ctx.globalCompositeOperation = eraser ? 'destination-out' : 'source-over'
+  if(brush.tiltScale&&brush.tiltScale<1){
+    ctx.translate(x,y)
+    ctx.rotate(brush.tiltAngle)
+    ctx.scale(1,brush.tiltScale)
+    ctx.translate(-x,-y)
+  }
   ctx.beginPath()
   ctx.arc(x, y, radius, 0, Math.PI * 2)
+  if(brush.effect){
+    const extent=Math.ceil(radius),size=extent*2+4
+    if(!brush.patch||brush.patch.width!==size)brush.patch=canvasOf(size,size)
+    const c=brush.patch.getContext('2d')
+    const previous=brush.effect==='smudge'&&brush.previous||{x:x-session.original.x,y:y-session.original.y}
+    c.clearRect(0,0,size,size)
+    c.drawImage(ctx.canvas,size/2-previous.x-session.original.x,size/2-previous.y-session.original.y)
+    brush.previous={x:x-session.original.x,y:y-session.original.y}
+    if(brush.effect==='blend'){
+      c.fillStyle=colorAlpha(brush.color,.32)
+      c.fillRect(0,0,size,size)
+    }
+    ctx.clip()
+    ctx.globalAlpha=alpha
+    if(brush.effect==='blur')ctx.filter='blur('+Math.max(.6,radius/6)+'px)'
+    ctx.drawImage(brush.patch,x-size/2,y-size/2)
+    ctx.restore()
+    unionUsed(session,x-extent-2,y-extent-2,x+extent+2,y+extent+2)
+    return true
+  }
   if (hardness >= 0.98) {
     ctx.fillStyle = eraser ? `rgba(0,0,0,${alpha})` : colorAlpha(brush.color, alpha)
   } else {
@@ -400,6 +452,14 @@ function stamp(session, x, y, pressure, brush) {
 }
 
 function unionUsed(session, x0, y0, x1, y1) {
+  if(session.layers){
+    if(!session.damage)session.damage={x0,y0,x1,y1}
+    else{
+      const d=session.damage
+      d.x0=Math.min(d.x0,x0);d.y0=Math.min(d.y0,y0)
+      d.x1=Math.max(d.x1,x1);d.y1=Math.max(d.y1,y1)
+    }
+  }
   const u = session.used
   const nx0 = Math.min(u.x, x0), ny0 = Math.min(u.y, y0)
   const nx1 = Math.max(u.x + u.w, x1), ny1 = Math.max(u.y + u.h, y1)
@@ -407,15 +467,18 @@ function unionUsed(session, x0, y0, x1, y1) {
 }
 
 export function stampAt(session, x, y, pressure, brush) {
+  if(!canPaint(session,brush))return false
   session.lastShift = null
   session.sampledStroke = null
   const tip = sampledTip(brush)
-  if (tip) return stampSampledLine(session, x, y, x, y, pressure, pressure, brush, tip)
-  return stamp(session, x, y, pressure, brush)
+  const ok=tip?stampSampledLine(session,x,y,x,y,pressure,pressure,brush,tip):stamp(session,x,y,pressure,brush)
+  flushPaint(session)
+  return ok
 }
 
 /** 一笔里的多段点一次扩够画布，避免逐段重复扩边导致画布暴涨。 */
 export function stampPath(session, points, brush) {
+  if(!canPaint(session,brush))throw Error('Paint layer is hidden, locked or alpha protected')
   const pts = (points || []).map((p) => Array.isArray(p) ? { x: +p[0], y: +p[1], p: p.length > 2 ? +p[2] : 1 } : { x: +p.x, y: +p.y, p: p.p == null ? 1 : +p.p })
   if (!pts.length || pts.some(({ x, y, p }) => !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(p))) return false
   const origin = { ...session.original }
@@ -456,13 +519,26 @@ function clippedSpan(session, x0, y0, x1, y1, halfWidth, halfHeight = halfWidth)
 
 /** 沿线段按笔刷间距连续落点；pressure 可传起止两端的压力。 */
 export function stampLine(session, x0, y0, x1, y1, p0, p1, brush) {
+  if(!canPaint(session,brush))return false
+  const ok=drawLine(session,x0,y0,x1,y1,p0,p1,brush)
+  flushPaint(session)
+  return ok
+}
+function flushPaint(session){
+  const d=session.damage
+  if(!d)return
+  const x=Math.floor(d.x0), y=Math.floor(d.y0)
+  composePaint(session,{x,y,w:Math.ceil(d.x1)-x,h:Math.ceil(d.y1)-y})
+  session.damage=null
+}
+function drawLine(session,x0,y0,x1,y1,p0,p1,brush){
   session.lastShift = null
   const tip = sampledTip(brush)
   if (tip) return stampSampledLine(session, x0, y0, x1, y1, p0, p1, brush, tip)
   const radius = brushRadius(brush, Math.max(p0, p1))
   const shift = brush.eraser ? null : ensureBox(session, x0, y0, x1, y1, radius)
   if (shift) { x0 += shift.dl; y0 += shift.dt; x1 += shift.dl; y1 += shift.dt }
-  if (brush.eraser) {
+  if (brush.eraser || !shift) {
     const span = clippedSpan(session, x0, y0, x1, y1, radius)
     if (!span) return false
     const dx = x1 - x0, dy = y1 - y0, dp = p1 - p0
@@ -690,6 +766,10 @@ export function commitSliceSession(state, session) {
     }
   }
 
+  if(session.layers){
+    const record=session.mode==='image'?assets.images.get(session.imageName):assets.pages.get(pageName)
+    record.paint=savePaint(session,crop.used)
+  }
   state.beginEdit('编辑切片', { assets: true })
   state.assets = assets
   targets.forEach(({ att }, i) => Object.assign(att, patches[i]))

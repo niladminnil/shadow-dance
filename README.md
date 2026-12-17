@@ -2,22 +2,38 @@
 
 **简体中文** · [English](docs/readme/en.md) · [日本語](docs/readme/ja.md) · [Русский](docs/readme/ru.md) · [Deutsch](docs/readme/de.md)
 
-影舞是一款免费开源的 2D 骨骼动画编辑器。可以从分层图或已有骨架开始，直接在切片上改画，再给角色绑定、打帧、添加粒子和混音。
+影舞是一款免费开源的 2D 骨骼动画编辑器。导入分层素材，在画布上绑骨、改画切片、制作动作和粒子，再把同一份工程交给网页、游戏或视频。支持本地运行，也可以通过 Python、CLI 和 MCP 编排制作流程。
 
-**[下载 Windows x64 便携版](https://github.com/niladminnil/shadow-dance/releases/download/v0.7.0/Shadow-Dance-v0.7.0-Windows-x64.zip)** · [示例工程和播放包](https://github.com/niladminnil/shadow-dance/releases/download/v0.7.0/Shadow-Dance-v0.7.0-Examples.zip) · [v0.7.0 发布说明](https://github.com/niladminnil/shadow-dance/releases/tag/v0.7.0) · [制作指南](docs/SHADOW-DANCE-0.7.0.md)
+**[下载 Windows x64 便携版](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Windows-x64.zip)** · [示例工程与 12 张粒子原稿](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Examples.zip) · [校验文件](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/SHA256SUMS.txt) · [发布说明](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.4) · [制作与验收指南](docs/rd/RELEASE-084.md)
 
-## v0.7.0 · 从一个脚步开始
+## v0.8.4 · 从一笔画到一场星雨
 
-打开「文件」里的 **星火信使 · 粒子与拖尾**，选择 `walk`，拖到约 **0.48 秒**。脚边的火花由 `step` 事件触发，天线上的星芒则跟随角色移动。切到 `wave`，空中会飘落花瓣。按 V 可隐藏辅助线，进入「制作 → 镜头与合成」预览完整场景。
+在「文件」里打开「星火信使 · 粒子与拖尾」，选择 `walk`。按 **Alt+4** 进入特效工作区，点「粒子画库」。把自己的图片拖进来，或者直接在透明画布上画一颗星。
 
-![星火信使在夜景中行走，脚边迸出火花，天线留下星芒](docs/images/starlight-070.png)
+![雾屿主题的粒子画库，选中星棱，两侧分别是原色预览和自制粒子](docs/images/particle-art-084.png)
 
-- **骨骼外观**。圆底锥形从关节平滑收尖，选中时变为金色。点「骨骼」旁的调节图标换色、调整粗细和透明度。按 B 从根部向尖端拖动建骨，按 Q 后用 Ctrl 单击轮选重叠骨骼。
-- **姿势库**。记录全身、选中分支或单根骨骼，镜像后混入另一段动作，也可以只写旋转关键帧。
-- **粒子特效**。七种预设支持绑定骨骼、拖尾和事件爆发。换成自己的贴图，调节重力、风力和颜色，保存后可按时间轴重复预览。[查看粒子面板](docs/images/particles-070.png)
-- **大工程与恢复**。Ctrl+S 保存自包含的工程，Ctrl+Alt+S 增量保存到目录。迁移时请一并复制版本索引和 `objects` 文件夹。[大工程指南](docs/LARGE-PROJECTS-0.7.0.md)
+- **导入或重画**　支持 PNG、JPEG、WebP、GIF、BMP、AVIF、ICO、TGA、静态 SVG 与兼容的 PSD 合成图。动图取首帧。[格式与尺寸限制](docs/rd/PARTICLE-FORMATS-084.md)
+- **分层保留笔迹**　选择「改画副本」，沿用切片的画笔、橡皮、吸管和蒙版。点「保存纹理」，选择粒子或拖尾。开启「保留图片原色」即可使用原图的配色。
+- **保存与清理**　「使用此图」先预览，点「保存粒子」后按 Ctrl+S 保存工程。删除个人画稿不会破坏已保存的工程。内置预设可隐藏和恢复。
 
-![晴蓝、薄荷和藤紫三种圆底锥形骨骼，关节中心清晰可见](docs/images/bones-070.png)
+![粒子画板中的原始纹理、独立绘画层和工具栏](docs/images/particle-paint-084.png)
+
+## 新的骨骼轮廓与工作区
+
+在「骨骼外观」中切换**环菱**和**圆底锥**。环菱用空心圆标记旋转中心，实心的细长菱形指向骨尖。可单独调节环半径、菱角位置、粗细和描边，保存为个人皮肤或导出 JSON。旧皮肤保留原轮廓。
+
+![相同长度下两种骨骼的常态、悬停和选中状态](docs/images/bones-084.png)
+
+「墨序」使用直角分栏、竖向工具和紧凑面板。「雾屿」使用浮动工具栏、分组面板和雾山背景。经典深色依然可选。粒子、绘画、合成及其他新增编辑器跟随主题，独立预览也会同步。[查看三套主题的测试范围](docs/rd/EDITOR-THEMES-084.md)
+
+![墨序绑定与动画工作区](docs/images/atelier-084.png)
+
+## 制作与自动化
+
+- **绑定**　从 PSD 图层生成骨架草稿和网格，校正部位与轴线后再提交。权重工具可按三角面连通区域处理独立网格片。[部位绑定](docs/rd/ROLE-RIG-083.md) · [连通赋权](docs/rd/WEIGHT-ISLAND-084.md)
+- **动画**　保存和混合姿势，用动作编排生成可编辑关键帧，跨角色重定向和精简关键帧。视频姿态和音素对齐需要另装可选依赖。[制作指南](docs/rd/RELEASE-083.md)
+- **工作区**　Alt+1 到 Alt+5 切换绑定、动画、绘画、特效与合成。Ctrl+K 查找工具或骨骼。Ctrl+Alt+S 将工程增量保存到目录，迁移时保留索引与完整的 `objects` 文件夹。[大工程指南](docs/LARGE-PROJECTS-0.7.0.md)
+- **脚本**　使用 [Python 示例](docs/rd/PYTHON-084.md) 读取工程摘要，批量预演编辑，校验渲染帧，再提交或整体撤销。[插件与工作流](docs/rd/AUTOMATION.md) · [Zipzi 技术对照](docs/rd/ZIPZI-084.md)
 
 ## 选择交付方式
 
@@ -28,7 +44,7 @@
 | 网页互动展示 | 离线 HTML，包含原生工程和贴图，分享前请确认可公开这些内容 |
 | 带镜头和混音的成片 | WebM，或 PNG 序列与 WAV |
 
-实时骨骼包不含粒子和合成镜头，修改骨骼后不会重新求解 IK 与物理。Godot 4.5.1 已通过实机验收。Unity 已通过 C# 编译和离线数值对照，编辑器内导入与画面尚待验收。Unity 实时包暂缺裁剪和完整双色染色。
+[实时骨骼包](docs/rd/FX-RUNTIME-083.md)支持部分实时约束、粒子和拖尾。复杂约束仍可能使用采样，自定义贴图、材质和碰撞在原生运行时有近似或降级。需要完整外观时请用烘焙帧或离线 HTML。Godot 4.5.1 已实机验证，Unity 通过 C# 离线测试，编辑器内验收仍待完成。
 
 ## 从素材到动画
 
@@ -43,7 +59,7 @@
 
 | 格式 | 支持范围 |
 | --- | --- |
-| Spine | 导入 3.8 / 4.x JSON 和受支持的 `.skel`，搭配 atlas 与贴图。支持 JSON、atlas 和贴图导出。详见 [4.3 兼容范围](docs/SPINE43-COMPATIBILITY.md)。不编辑 .spine 工程，不写出 .skel。 |
+| Spine | 导入 3.8 / 4.x JSON 和受支持的 `.skel`，搭配 atlas 与贴图。支持 JSON、atlas 和贴图导出。详见 [4.3 兼容范围](docs/SPINE43-COMPATIBILITY.md)。可写出受支持的 [4.2 / 4.3 SKEL](docs/rd/SKEL.md)。不直接编辑 .spine 工程。 |
 | Spriter / DragonBones | 支持 Spriter SCML 和 DragonBones JSON 双向转换，可将动态网格烘焙为精灵帧。 |
 | 饥荒联机版 | 可直接导入动画 ZIP、未加密 DYN，或分批补齐 `anim.bin`、`build.bin` 和 `.tex`。可先编辑已有动作与素材，在可用 Build 之间切换，并重新编译成包含 `anim.bin`、`build.bin` 和 `atlas-*.tex` 的游戏动画 ZIP。 |
 | 矢量图与位图 | 直接把 SVG 矢量图、PNG、JPEG、WebP、GIF 位图或分层 PSD 拖入窗口即可导入。AI、PDF 支持部分矢量内容。兼容的 CDR 文件可整图导入或按对象拆分。 |
@@ -54,7 +70,7 @@
 
 ## Windows 便携版
 
-1. 下载 `Shadow-Dance-v0.7.0-Windows-x64.zip`，解压整个文件夹。
+1. 下载 `Shadow-Dance-v0.8.4-Windows-x64.zip`，解压整个文件夹。
 2. 双击 `Shadow Dance.exe`。保留同目录的三个 WebView2 DLL。便携版适用于 Windows 10 / 11 x64，桌面窗口需要 Microsoft Edge WebView2 Runtime。便携版未签名。
 3. 把素材拖入窗口，或从「文件」菜单打开模板。在顶栏点 🌐 切换语言，桌面版会记住所选语言。
 

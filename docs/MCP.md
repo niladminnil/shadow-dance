@@ -27,10 +27,10 @@ node cli\animcli.mjs server start --app . --desktop
   "mcpServers": {
     "ossa": {
       "command": "node",
-      "args": ["Y:\\自制工具\\ossa\\mcp\\ossa-mcp.mjs"],
+      "args": ["D:\\ShadowDance\\mcp\\ossa-mcp.mjs"],
       "env": {
-        "OSSA_ROOT": "Y:\\自制工具\\ossa",
-        "OSSA_ALLOW": "Y:\\deon",
+        "OSSA_ROOT": "D:\\ShadowDance",
+        "OSSA_ALLOW": "D:\\Art",
         "OSSA_MCP_NO_AUTOSTART": "0"
       }
     }

@@ -47,7 +47,7 @@ function copyPaint(style, target, ids) {
   }
 }
 
-function sanitizedSvg(text) {
+export function sanitizedSvg(text) {
   const parsed = new DOMParser().parseFromString(text, 'image/svg+xml')
   const root = parsed.documentElement
   const allowed = (node) => STATIC_ELEMENTS.has(node.localName) && (node.namespaceURI === NS || !node.namespaceURI)

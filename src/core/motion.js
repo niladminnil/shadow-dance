@@ -55,7 +55,7 @@ export function applyControls(skel, anim, time, sample) {
 // Simulate a damped spring at the base and tip. Offsets are in world units.
 // Fixed-step replay makes editor scrubbing and sequential rendering agree.
 const defaults = {inertia:1, strength:100, damping:1, mass:1, wind:0, gravity:0, mix:1}
-function settings(body, animation, t, sample) {
+export function springSettings(body, animation, t, sample) {
   const result = {}
   const global = animation.physics?.['']
   const tracks = own(animation.physics, body.name)
@@ -88,7 +88,7 @@ function simulate(body, frames, animation, time, sample, unit) {
   for (let i=from;i<=end;i++) {
     const at = i * dt
     const target = frames.read(body, at)
-    const c = settings(body, animation, at, sample)
+    const c = springSettings(body, animation, at, sample)
     const reset = resets.some(k => (k.time || 0) > (i-1)*dt && (k.time || 0) <= at)
     const max = Math.max(0, numeric(body.limit,5000))*dt
     const invMass = bounded(body.massInverse,0,100,1/Math.max(0.01,c.mass))
@@ -104,7 +104,7 @@ function simulate(body, frames, animation, time, sample, unit) {
     previous = target
   }
   frames.states.set(key,{end,previous,points,speed})
-  return {points, mix:clamp(settings(body,animation,time,sample).mix,0,1)}
+  return {points, mix:clamp(springSettings(body,animation,time,sample).mix,0,1)}
 }
 
 // 4.3 treats torque and axial strain separately. Integrate a damped spring
@@ -132,7 +132,7 @@ function simulate43(body,frames,animation,time,sample,unit) {
       velocity.fill(0)
       continue
     }
-    const cfg=settings(body,animation,at,sample)
+    const cfg=springSettings(body,animation,at,sample)
     const factor=bounded(body.massInverse,0,100,1/Math.max(.01,cfg.mass))*dt
     const decay=Math.pow(clamp(cfg.damping,0,1),60*dt)
     const max=Math.max(0,numeric(body.limit,5000))*dt
@@ -160,7 +160,7 @@ function simulate43(body,frames,animation,time,sample,unit) {
   frames.states.set(body.name,state)
   const f=clamp(t-end,0,1)
   const points=prior.map((v,i)=>v+(offsets[i]-v)*f)
-  return {points, direct:true, mix:clamp(settings(body,animation,time,sample).mix,0,1)}
+  return {points, direct:true, mix:clamp(springSettings(body,animation,time,sample).mix,0,1)}
 }
 
 // Apply the resulting affine correction to the whole solved subtree without

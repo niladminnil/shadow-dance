@@ -1,0 +1,179 @@
+{
+  "browser": "149.0.4022.52",
+  "node": "v24.24.0",
+  "sha256": "5804abfe3425466eb07a3a5012d8c4a4fbcd7822c7d802417ae44a49f63f2f78",
+  "scene": {
+    "gpu": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A60) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "size": {
+      "w": 1024,
+      "h": 1024
+    },
+    "cam": {
+      "x": 0,
+      "y": -125,
+      "zoom": 3
+    },
+    "activeFirstFrame": 52935,
+    "bones": 21,
+    "slots": 21,
+    "clip": "walk",
+    "fps": 60
+  },
+  "warmup": 60,
+  "timing": {
+    "ms": 7604.399999999441,
+    "frames": 1253,
+    "fps": 164.77302614277156,
+    "p50ms": 2.7999999998137355,
+    "p95ms": 5.099999999627471
+  },
+  "scope": "Edge CDP process group; busiest engine by adapter; per-process GPU allocations summed",
+  "sources": {
+    "skeleton": "9ebd8b669b4a74fa0df1dbb4e4d809b3b656e8106b9060f3b3bc4210c3f95c8a",
+    "renderer": "4e83f245f1c47c7830e01fa49ffe35c2ca1e78efae832b16e4e5500d672cd508"
+  },
+  "cpuMs": 4663.182000000001,
+  "cpuPids": [
+    20416,
+    8912,
+    19592,
+    20404,
+    18212,
+    20052,
+    924
+  ],
+  "targets": [
+    {
+      "id": 20404,
+      "type": "GPU"
+    }
+  ],
+  "rows": [
+    {
+      "utc": "2026-12-17T02:55:33.0486220Z",
+      "measuredPids": [
+        20404
+      ],
+      "memoryPids": [
+        924,
+        8912,
+        18212,
+        19592,
+        20052,
+        20404,
+        20416
+      ],
+      "privateBytes": 340258816,
+      "workingSetBytes": 524972032,
+      "busiestEngine": "luid_0x00000000_0x00014277_phys_0_eng_0_engtype_3d",
+      "busiestPercent": 37.977109742918906,
+      "dedicatedBytes": 0,
+      "sharedBytes": 98713600
+    },
+    {
+      "utc": "2026-12-17T02:55:34.2657359Z",
+      "measuredPids": [
+        20404
+      ],
+      "memoryPids": [
+        924,
+        8912,
+        18212,
+        19592,
+        20052,
+        20404,
+        20416
+      ],
+      "privateBytes": 345907200,
+      "workingSetBytes": 530829312,
+      "busiestEngine": "luid_0x00000000_0x00014277_phys_0_eng_0_engtype_3d",
+      "busiestPercent": 39.34883169110138,
+      "dedicatedBytes": 0,
+      "sharedBytes": 98574336
+    },
+    {
+      "utc": "2026-12-17T02:55:35.3402712Z",
+      "measuredPids": [
+        20404
+      ],
+      "memoryPids": [
+        924,
+        8912,
+        18212,
+        19592,
+        20052,
+        20404,
+        20416
+      ],
+      "privateBytes": 342740992,
+      "workingSetBytes": 529461248,
+      "busiestEngine": "luid_0x00000000_0x00014277_phys_0_eng_0_engtype_3d",
+      "busiestPercent": 42.63665418902478,
+      "dedicatedBytes": 0,
+      "sharedBytes": 90263552
+    },
+    {
+      "utc": "2026-12-17T02:55:36.3694488Z",
+      "measuredPids": [
+        20404
+      ],
+      "memoryPids": [
+        924,
+        8912,
+        18212,
+        19592,
+        20052,
+        20404,
+        20416
+      ],
+      "privateBytes": 342794240,
+      "workingSetBytes": 529899520,
+      "busiestEngine": "luid_0x00000000_0x00014277_phys_0_eng_0_engtype_3d",
+      "busiestPercent": 30.721451768868658,
+      "dedicatedBytes": 0,
+      "sharedBytes": 90263552
+    },
+    {
+      "utc": "2026-12-17T02:55:37.4003363Z",
+      "measuredPids": [
+        20404
+      ],
+      "memoryPids": [
+        924,
+        8912,
+        18212,
+        19592,
+        20052,
+        20404,
+        20416
+      ],
+      "privateBytes": 341823488,
+      "workingSetBytes": 529121280,
+      "busiestEngine": "luid_0x00000000_0x00014277_phys_0_eng_0_engtype_3d",
+      "busiestPercent": 31.853727977107106,
+      "dedicatedBytes": 0,
+      "sharedBytes": 87437312
+    },
+    {
+      "utc": "2026-12-17T02:55:38.4254286Z",
+      "measuredPids": [
+        20404
+      ],
+      "memoryPids": [
+        924,
+        8912,
+        18212,
+        19592,
+        20052,
+        20404,
+        20416
+      ],
+      "privateBytes": 335331328,
+      "workingSetBytes": 523280384,
+      "busiestEngine": "luid_0x00000000_0x00014277_phys_0_eng_0_engtype_3d",
+      "busiestPercent": 28.27361984867119,
+      "dedicatedBytes": 0,
+      "sharedBytes": 86962176
+    }
+  ]
+}

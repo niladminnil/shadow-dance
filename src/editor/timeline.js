@@ -1,6 +1,7 @@
 // 骨匠 OSSA — 时间轴：摄影表（dopesheet）+ 曲线图
 import { clamp, curveOf } from '../core/math.js'
 import { ensureTrack } from '../core/skeleton.js'
+import { editorPalette } from './theme-palette.js'
 import { curveChannels, keyRef, sameKey, plotCurve, setHandle } from './curves.js'
 import { createTranslator, formatDecimal, onLocaleChange } from '../i18n/index.js'
 import { editorMessages } from '../i18n/editor.js'
@@ -171,38 +172,39 @@ export class Timeline {
 
   // ---------------------------------------------------------------- 绘制
   draw() {
+    const colors = this.colors = editorPalette().timeline
     const ctx = this.ctx
     const s = this.state
     const W = this.w, H = this.h
     this.rows = s.timelineRows()
     ctx.clearRect(0, 0, W, H)
     // 背景
-    ctx.fillStyle = '#171c28'
+    ctx.fillStyle = colors.surface
     ctx.fillRect(0, 0, W, H)
     if (!s.animName) {
-      ctx.fillStyle = '#99a8c0'
+      ctx.fillStyle = colors.muted
       ctx.font = '12px "Segoe UI", sans-serif'
       ctx.fillText(t("在「动画」面板新建动画"), 20, 40)
       return
     }
     const dur = s.duration()
     const ticks = this.rulerTicks()
-    this.drawRuler(ctx, dur, ticks)
+    const playhead = this.drawRuler(ctx, dur, ticks)
     if (this.mode === 'graph') {
       this.drawGraph(ctx, dur)
     } else {
       this.drawRows(ctx, dur)
     }
-    this.drawPlayhead(ctx, dur)
+    if (playhead) this.drawPlayhead(ctx, playhead)
     this.drawVerticalGrid(ctx, ticks)
     if (this.mode !== 'graph') {
-      ctx.fillStyle = '#1b2231'
+      ctx.fillStyle = colors.sidebar
       ctx.fillRect(0, RULER_H, LABEL_W, H - RULER_H)
       this.drawLabels(ctx)
       const d=this.drag
       if (d?.type==='box') {
-        ctx.fillStyle='#ad99ff33'
-        ctx.strokeStyle='#d3c5ff'
+        ctx.fillStyle=colors.marquee
+        ctx.strokeStyle=colors.emphasis
         ctx.fillRect(d.x,d.y,d.x2-d.x,d.y2-d.y)
         ctx.strokeRect(d.x,d.y,d.x2-d.x,d.y2-d.y)
       }
@@ -232,25 +234,39 @@ export class Timeline {
   }
 
   drawRuler(ctx, dur, ticks) {
+    const colors = this.colors
     const W = this.w
     ctx.save()
-    ctx.fillStyle = '#222a3b'
+    ctx.fillStyle = colors.group
     ctx.fillRect(0, 0, W, RULER_H)
-    ctx.strokeStyle = '#333e55'
+    ctx.strokeStyle = colors.divider
     ctx.beginPath(); ctx.moveTo(0, RULER_H + 0.5); ctx.lineTo(W, RULER_H + 0.5); ctx.stroke()
     const fps = this.frameRate
     ctx.font = '10px "Consolas", monospace'
-    ctx.fillStyle = '#bec8db'
+    ctx.fillStyle = colors.text
     ctx.fillText(t(this.unit === 'frames' ? '标尺（帧）' : '标尺（秒）'), 10, 14)
     const endT = this.x2t(W)
-    ctx.strokeStyle = '#586586'
+    // Measure once in the ruler typeface. A localized frame/time label can
+    // extend over either neighboring tick, especially at the end of a clip.
+    const cursor = this.t2x(this.state.time)
+    let playhead
+    if (cursor >= LABEL_W && cursor <= W) {
+      const time = this.state.time
+      const label = this.formatPosition(time, time === dur ? this.lastFrame(dur) : this.frameAt(time))
+      const width = ctx.measureText(label).width + (colors.badgeRadius ? 12 : 6)
+      const left = clamp(colors.badgeRadius ? cursor - width / 2 : cursor + 2, LABEL_W, Math.max(LABEL_W, W - width))
+      playhead = { x: cursor, label, left, width }
+    }
+    ctx.strokeStyle = colors.tick
     for (const { x, label } of ticks) {
       ctx.beginPath(); ctx.moveTo(x, RULER_H - 8); ctx.lineTo(x, RULER_H); ctx.stroke()
+      if (colors.badgeRadius && playhead && x < playhead.left + playhead.width + 3 &&
+          x + ctx.measureText(label).width + 5 > playhead.left) continue
       ctx.fillText(label, x + 2, 10)
     }
     // 帧刻度
     if (fps && this.pxPerSec / fps > 4) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.06)'
+      ctx.strokeStyle = colors.minor
       for (let f = Math.ceil(this.scrollT * fps); f / fps <= endT; f++) {
         const x = Math.round(this.t2x(f / fps)) + 0.5
         if (x < LABEL_W) continue
@@ -260,13 +276,15 @@ export class Timeline {
     // 时长标记
     if (dur > 0) {
       const x = this.t2x(dur)
-      ctx.strokeStyle = 'rgba(255,211,141,0.65)'
+      ctx.strokeStyle = colors.duration
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, this.h); ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([])
     }
     ctx.restore()
+    return playhead
   }
 
   drawRows(ctx, dur) {
+    const colors = this.colors
     const s = this.state
     const W = this.w
     const rows = this.rows
@@ -276,10 +294,10 @@ export class Timeline {
       if (y > this.h || y + ROW_H < RULER_H) continue
       const r = rows[i]
       const isHead = r.kind.endsWith('Head') || r.kind === 'drawOrder' || r.kind === 'events'
-      ctx.fillStyle = isHead ? '#222a3b' : (i % 2 ? '#1b2130' : '#171c28')
+      ctx.fillStyle = isHead ? colors.group : (i % 2 ? colors.stripe : colors.surface)
       ctx.fillRect(LABEL_W, y, W - LABEL_W, ROW_H)
       if (isHead) {
-        ctx.strokeStyle = 'rgba(0,0,0,.35)'
+        ctx.strokeStyle = colors.groupRule
         ctx.beginPath(); ctx.moveTo(LABEL_W, y + 0.5); ctx.lineTo(W, y + 0.5); ctx.stroke()
       }
     }
@@ -298,7 +316,7 @@ export class Timeline {
       }
       // 连接线
       if (r.keys.length > 1 && r.kind !== 'deform') {
-        ctx.strokeStyle = 'rgba(150,170,190,0.18)'
+        ctx.strokeStyle = colors.link
         ctx.beginPath()
         const y0 = y + ROW_H / 2
         ctx.moveTo(this.t2x(r.keys[0].time || 0), y0)
@@ -310,23 +328,25 @@ export class Timeline {
   }
 
   drawKey(ctx, x, y, selected, key, row) {
+    const colors = this.colors
     const stepped = curveOf(key, 0) === 'stepped'
     ctx.save()
     ctx.translate(x, y)
     ctx.beginPath()
     if (stepped) { ctx.rect(-3.5, -3.5, 7, 7) }
     else { ctx.moveTo(0, -4.6); ctx.lineTo(4.6, 0); ctx.lineTo(0, 4.6); ctx.lineTo(-4.6, 0); ctx.closePath() }
-    ctx.fillStyle = selected ? '#ffd38d' : '#ad99ff'
+    ctx.fillStyle = selected ? colors.selected : colors.key
     ctx.fill()
-    ctx.strokeStyle = 'rgba(0,0,0,.65)'
+    ctx.strokeStyle = colors.keyBorder
     ctx.lineWidth = 1
     ctx.stroke()
     ctx.restore()
   }
 
   drawVerticalGrid(ctx, ticks) {
+    const colors = this.colors
     ctx.save()
-    ctx.strokeStyle = 'rgba(255,255,255,0.035)'
+    ctx.strokeStyle = colors.grid
     ctx.beginPath()
     for (const { x } of ticks) {
       ctx.moveTo(x, RULER_H); ctx.lineTo(x, this.h)
@@ -335,30 +355,30 @@ export class Timeline {
     ctx.restore()
   }
 
-  drawPlayhead(ctx, dur) {
-    const s = this.state
-    const x = this.t2x(s.time)
-    if (x < LABEL_W || x > this.w) return
+  drawPlayhead(ctx, { x, label, left, width }) {
+    const colors = this.colors
     ctx.save()
-    ctx.strokeStyle = '#ffd38d'
+    ctx.strokeStyle = colors.playhead
     ctx.lineWidth = 1
     ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, this.h); ctx.stroke()
-    ctx.fillStyle = '#ffd38d'
+    ctx.fillStyle = colors.playhead
+    const badge = colors.badgeRadius
+    const markerY = badge ? 14 : 0
     ctx.beginPath()
-    ctx.moveTo(x - 5, 0); ctx.lineTo(x + 5, 0); ctx.lineTo(x, 7); ctx.closePath(); ctx.fill()
+    ctx.moveTo(x - 5, markerY); ctx.lineTo(x + 5, markerY); ctx.lineTo(x, markerY + 7); ctx.closePath(); ctx.fill()
+    if (badge) {
+      ctx.beginPath()
+      ctx.roundRect(left, 1, width, 15, badge)
+      ctx.fill()
+    } else ctx.fillRect(left, 1, width, 12)
     ctx.font = '10px "Consolas", monospace'
-    ctx.fillStyle = '#111723'
-    const label = this.formatPosition(s.time, s.time === dur ? this.lastFrame(dur) : this.frameAt(s.time))
-    const tw = ctx.measureText(label).width
-    ctx.fillStyle = '#ffd38d'
-    const labelLeft = clamp(x + 2, LABEL_W, Math.max(LABEL_W, this.w - tw - 6))
-    ctx.fillRect(labelLeft, 1, tw + 6, 12)
-    ctx.fillStyle = '#111723'
-    ctx.fillText(label, labelLeft + 3, 10)
+    ctx.fillStyle = colors.playheadText
+    ctx.fillText(label, left + (badge ? 6 : 3), badge ? 12 : 10)
     ctx.restore()
   }
 
   drawLabels(ctx) {
+    const colors = this.colors
     const rows = this.rows
     const scope = this.keyframeScope
     ctx.save()
@@ -369,34 +389,34 @@ export class Timeline {
       const isHead = r.kind.endsWith('Head') || r.kind === 'drawOrder' || r.kind === 'events'
       const active = matchesObject(r, scope)
       if (isHead || active) {
-        ctx.fillStyle = active ? '#301f43' : '#273146'
+        ctx.fillStyle = active ? colors.active : colors.heading
         ctx.fillRect(0, y, LABEL_W, ROW_H)
         if (active) {
-          ctx.fillStyle = '#b29bff'
+          ctx.fillStyle = colors.accent
           ctx.fillRect(0, y, 2, ROW_H)
         }
       }
       const indent = (r.indent || 0) * 12 + 8
       ctx.font = isHead ? '11px "Segoe UI", sans-serif' : '10.5px "Segoe UI", sans-serif'
-      ctx.fillStyle = active ? '#f1eaff' : isHead ? '#edf0f8' : '#bec8db'
+      ctx.fillStyle = active ? colors.activeText : isHead ? colors.strong : colors.text
       ctx.fillText(clipText(ctx, r.label, LABEL_W - indent - 10), indent, y + ROW_H - 5.5)
       if (isHead) {
-        ctx.fillStyle = 'rgba(255,255,255,.06)'
+        ctx.fillStyle = colors.minor
         ctx.fillRect(0, y + ROW_H - 1, LABEL_W, 1)
       }
     }
     // 分隔线
-    ctx.strokeStyle = '#333e55'
+    ctx.strokeStyle = colors.divider
     ctx.beginPath(); ctx.moveTo(LABEL_W + 0.5, 0); ctx.lineTo(LABEL_W + 0.5, this.h); ctx.stroke()
     // 标签列标题
-    ctx.fillStyle = '#222a3b'
+    ctx.fillStyle = colors.group
     ctx.fillRect(0, 0, LABEL_W, RULER_H)
-    ctx.fillStyle = '#bec8db'
+    ctx.fillStyle = colors.text
     ctx.font = '10px "Segoe UI", sans-serif'
     const count = t('{count} 行', { count: rows.length })
     const titleWidth = LABEL_W - 22 - ctx.measureText(count).width
     ctx.fillText(clipText(ctx, t('骨骼 / 插槽 · 通道'), titleWidth), 8, 14)
-    ctx.fillStyle = '#99a8c0'
+    ctx.fillStyle = colors.muted
     ctx.textAlign = 'right'
     ctx.fillText(count, LABEL_W - 8, 14)
     ctx.restore()
@@ -408,7 +428,7 @@ export class Timeline {
     const focus=s.sel.keys[0]
     const scope=this.keyframeScope
     const rows=s.timelineRows({allBones:true})
-    const channels=curveChannels(rows)
+    const channels=curveChannels(rows,this.colors.channels)
     const primary=channels.filter(c=>focus ? c.row.name===focus.name && c.row.kind===focus.group && c.row.track===focus.track
       : scope && c.row.name===scope.name && c.row.kind===scope.kind)
     const order=primary.length ? [...primary,...channels.filter(c=>!primary.includes(c))] : channels
@@ -419,7 +439,7 @@ export class Timeline {
       this.graphSignature=signature
     }
     const area={x:LABEL_W,y:RULER_H+14,w:this.w-LABEL_W,h:this.h-RULER_H-26}
-    plotCurve(this,ctx,area,order)
+    plotCurve(this,ctx,area,order,this.colors)
   }
 
   graphHit(px,py) {
@@ -649,6 +669,10 @@ export class Timeline {
     }
     // hover 光标
     const hit = this.mode==='graph'?this.graphHit(p.x,p.y):this.hitKey(p.x, p.y)
+    const track=hit?.tr, row=hit?.row||track?.row
+    const info=hit?.key?[row?.name,track?.label||row?.label,this.formatPosition(hit.key.time||0),
+      track ? fmt(track.read(hit.key)) : ''].filter(Boolean).join(' · '):''
+    if(this.canvas.title!==info)this.canvas.title=info
     this.canvas.style.cursor = p.x < LABEL_W ? 'default' : hit ? 'ew-resize' : p.y < RULER_H ? 'col-resize' : 'text'
   }
 

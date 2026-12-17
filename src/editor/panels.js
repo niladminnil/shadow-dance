@@ -518,6 +518,7 @@ export class Panels {
       html += `<div class="insp-rows one"><span class="insp-label">${h("加权")}</span><span>${att.bones ? t("是 · ") + uniqueBones(att) + t(" 根骨骼") : t("否（单骨）")}</span></div>`
       html += rowText('', `<button data-act="edit-slice">${h("编辑切片")}</button><button data-act="bind-mesh">${h("整块绑到选中骨骼")}</button><button data-act="auto-bind">${h("自动权重（2 骨）")}</button><button data-act="smooth-weights">${h("平滑权重")}</button><button data-act="mirror-weights">${h("镜像权重")}</button><button data-act="del-att" style="color:var(--danger)">${h("删除附件")}</button>`)
       html += rowText('', `<button data-act="alpha-mesh">${h("按轮廓重建网格")}</button>`)
+      html += `<div class="insp-empty" style="padding:6px 8px"><kbd>G</kbd> · ${h("Shift + 单击网格内部，预览连通赋权。")}</div>`
       html += `<div class="insp-empty" style="padding:6px 8px">${h("权重工具")} <kbd>G</kbd>${h("：选一根骨骼后，在网格上按住左键刷（")}<kbd>Alt</kbd> ${h("减权重）。变形工具")} <kbd>M</kbd>${h("：拖顶点做 FFD。")}</div>`
     } else if (type === 'clipping') {
       html += `<div class="insp-rows one"><span class="insp-label">${h("蒙版点")}</span><span>${(att.vertices || []).length / 2}</span></div>`
