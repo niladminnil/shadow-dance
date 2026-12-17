@@ -6,7 +6,7 @@
 
 **[下载 Windows x64 便携版](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Windows-x64.zip)** · [示例工程与 12 张粒子原稿](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Examples.zip) · [校验文件](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/SHA256SUMS.txt) · [发布说明](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.4) · [制作与验收指南](docs/rd/RELEASE-084.md)
 
-## v0.8.4 · 从一笔画到一场星雨
+## v0.8.4 · 粒子
 
 在「文件」里打开「星火信使 · 粒子与拖尾」，选择 `walk`。按 **Alt+4** 进入特效工作区，点「粒子画库」。把自己的图片拖进来，或者直接在透明画布上画一颗星。
 
@@ -18,7 +18,7 @@
 
 ![粒子画板中的原始纹理、独立绘画层和工具栏](docs/images/particle-paint-084.png)
 
-## 新的骨骼轮廓与工作区
+## 新的骨骼样式与工作区
 
 在「骨骼外观」中切换**环菱**和**圆底锥**。环菱用空心圆标记旋转中心，实心的细长菱形指向骨尖。可单独调节环半径、菱角位置、粗细和描边，保存为个人皮肤或导出 JSON。旧皮肤保留原轮廓。
 
