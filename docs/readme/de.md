@@ -2,19 +2,37 @@
 
 [简体中文](../../README.md) · [English](en.md) · [日本語](ja.md) · [Русский](ru.md) · **Deutsch**
 
-Schattentanz ist ein kostenloser Open-Source-Editor für 2D-Skelettanimation und eine Alternative für Arbeitsabläufe mit Spine. Du kannst bestehende Projekte übernehmen, Texturen direkt im Editor bearbeiten und wiederkehrende Aufgaben über die Kommandozeile, eine API für den Betrieb ohne Benutzeroberfläche oder MCP automatisieren.
+**Schattentanz (Shadow Dance) v0.8.5** ist ein kostenloser Open-Source-Editor für 2D-Skelettanimation. Erstelle ein Rig aus den Ebenen einer Zeichnung, male direkt auf einzelne Sprites und schneide Szenen mit mehreren Figuren. Du kannst Austauschdateien aus Spine laden und wiederkehrende Aufgaben über die Kommandozeile, die Headless-API oder MCP automatisieren.
 
-[Windows x64 (portabel)](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Windows-x64.zip) · [Bearbeitbare Beispiele](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Examples.zip) · [Prüfsummen](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/SHA256SUMS.txt) · [Versionshinweise](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.4) · [Anleitung auf Chinesisch](../rd/RELEASE-084.md)
+[Snowpost im Browser ausprobieren](https://niladminnil.github.io/shadow-dance/) · [Windows x64 (portabel)](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Shadow-Dance-v0.8.5-Windows-x64.zip) · [Bearbeitbare Beispiele](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Shadow-Dance-v0.8.5-Examples.zip) · [Prüfsummen](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/SHA256SUMS.txt)
+
+[![Der Papierkurier winkt vor dem verschneiten Postamt und zieht mit seinem Handschuh eine Funkenspur](../images/snowpost-085.png)](https://niladminnil.github.io/shadow-dance/)
+
+**Probiere Snowpost aus.** Bewege den Mauszeiger, damit der Kurier den Kopf dreht und der Schal im Wind flattert. Halte die Maustaste in der oberen Bildhälfte gedrückt, um ihn winken zu lassen. Lass los und halte die Taste unten gedrückt, damit er losläuft. Die Offline-Seite funktioniert in Edge oder Chrome mit WebGL 2. Öffne `Snowpost-085.ossa.json` im Editor, um den Schal im Slot `ribbon` oder den Schneefall zu verändern.
+
+[Projekt herunterladen](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Snowpost-085.ossa.json) · [Offline-HTML](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Snowpost-085.html) · [Versionshinweise](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.5) · [Anleitung auf Chinesisch](../rd/RELEASE-085.md)
+
+## Neu in v0.8.5
+
+- **Rig und Animation.** Drücke **G**, um Gewichte auf mehreren ausgewählten Meshes zu malen, zu glätten oder Punkte zu sperren. Ein Pinselstrich lässt sich in einem Schritt rückgängig machen. Mit **∿** neben einer animierten Eigenschaft springst du zum zeitlich nächstgelegenen Schlüssel auf der Kurve.
+- **Bewegungen übertragen.** Bei unterschiedlichen Knochenhierarchien kannst du die Ausrichtung im Weltkoordinatensystem korrigieren und das Rutschen der Füße verringern. Vergleiche die Abweichung vor und nach der Korrektur, bevor du einen neuen Clip speicherst. Diese Korrekturen nutzen Abtastwerte und sind bei dynamischer Physik nicht verfügbar.
+- **Szenen gestalten.** Überlappe zwei Clips für eine Überblendung und kombiniere mehrere Figuren in einer Einstellung. Steuere ein 4 × 4-Verformungsgitter mit zwei Achsen und neun Schlüsselformen. Pro Partikelemitter sind bis zu acht Regeln möglich.
+- **Versionen prüfen.** Vergleiche denselben Frame in zwei Projekten, prüfe geänderte Spuren und hinterlasse Anmerkungen an Knochen. Jede Offline-Prüfseite enthält bis zu 360 gerenderte Frames. Rückmeldungen lassen sich als JSON importieren. Der Fingerabdruck dient nur zum Versionsabgleich. **Interaktives HTML enthält das bearbeitbare Projekt.** Wähle die Prüfseite, wenn du nur Bilder weitergeben möchtest.
+- **Ausgabe prüfen.** Wähle die gewünschte Spine-Version, springe zur Fehlerquelle und mache einzelne Korrekturen rückgängig. Prüfe Python-Vorschläge in der Vorschau und übernimm sie in den Bearbeitungsverlauf. CLI, MCP und Python verwenden `workflow.run`, um Frames zu prüfen und Parameter in einem vorgegebenen Bereich zu suchen.
+
+Speichere eine neue `.ossa.json`-Kopie. Ältere Editoren können beim erneuten Speichern neue Clips, Verformungen und Anmerkungen verwerfen.
 
 ## Portable Windows-Version
 
-1. Lade `Shadow-Dance-v0.8.4-Windows-x64.zip` herunter und entpacke das vollständige Archiv.
+1. Lade `Shadow-Dance-v0.8.5-Windows-x64.zip` herunter und entpacke das vollständige Archiv.
 2. Öffne `Shadow Dance.exe` per Doppelklick. Lass die drei WebView2-DLLs im selben Ordner. Die portable Version läuft unter Windows 10 und 11 (x64). Das Desktopfenster benötigt die Microsoft Edge WebView2 Runtime.
 3. Ziehe Dateien ins Fenster oder öffne eine Vorlage über **Datei**. Die Sprache stellst du oben über das Globussymbol 🌐 ein. Die Desktopversion speichert deine Auswahl.
 
 Das Paket enthält auch `animcli.exe`. Für das Rendern ohne Benutzeroberfläche wird ein lokal installiertes Microsoft Edge verwendet.
 
-## Eigene Partikel in v0.8.4 zeichnen
+## Eigene Partikel zeichnen
+
+Das Beispielarchiv enthält Snowpost und die Partikelgrafiken aus v0.8.4.
 
 1. Öffne unter **Datei** das Beispiel **Sternenbote · Partikel und Spuren**. Wähle `walk`, drücke **Alt+4** und wähle einen Emitter aus.
 2. Ziehe eine Bilddatei in **Partikelbilder** oder klicke auf **Neu zeichnen**. Male einen kleinen weißen Stern auf transparentem Grund und klicke auf **Textur speichern**. Bei einem Projektbild kannst du **Kopie bearbeiten** wählen.
@@ -57,7 +75,11 @@ In der Knochendarstellung stehen Ring und Raute sowie Rundkegel zur Wahl. Vorhan
 
 **Echtzeit-Rigs für Unity und Godot 4** unterstützen Skinwechsel, Mesh-Gewichte, überblendete Clips, Ereignisse sowie Partikel und Spuren. Unterstützte IK-, Transformations- und Federberechnungen laufen im Spiel. Einige Kombinationen verwenden vorberechnete Werte. Prüfe vor der Integration `shadow-dance.runtime.json`.
 
-Komplexe Materialien werden angenähert, Bodenkollisionen entfallen. Für eine möglichst genaue Wiedergabe eignen sich vorgerenderte Einzelbilder oder interaktives HTML. Die Bildausgabe wurde mit Godot 4.5.1 getestet. Für Unity liefen C#-Tests offline. **Import, Shader-Kompilierung und Darstellung im Unity-Editor sind noch ungeprüft.** Verwende `Verify-Unity.ps1` für Einzelbilder und `Verify-UnityRig.ps1` für Echtzeit-Rigs.
+Echtzeitpakete enthalten jetzt eigene Texturen für Partikel und Spuren. Unterstützte kubische Pfade und Schieberegler werden zur Laufzeit ausgewertet. Komplexe Mischmodi, Kollisionen und einige Constraints können von der Vorschau abweichen. Für eine fest gerenderte Bildfolge wählst du den Einzelbildexport. Für einen eigenen kompatiblen Player kannst du nur Skelettdaten und Texturen exportieren.
+
+Automatische Übergänge sind standardmäßig deaktiviert. Aktiviere in Godot `auto_transitions` und rufe `set_input` auf. In Unity verwendest du `autoTransitions` und `SetInput`. Du kannst festlegen, ob alle Bedingungen oder mindestens eine davon eine bestimmte Zeit lang erfüllt sein müssen. In Unity steuern diese Eingaben die Übergänge. Die Knochentreiber folgen den exportierten Bewegungen.
+
+**Testumfang.** In Godot 4.5.1 wurde die Bildausgabe geprüft. Für Unity wurden die Berechnungen und Texturdaten in eigenständigen C#-Tests geprüft. **Import, Komponenten, Shader-Kompilierung und Darstellung im Unity-Editor sind noch ungeprüft.** Verwende `Verify-UnityRig.ps1` für Echtzeit-Rigs und `Verify-Unity.ps1` für Einzelbilder.
 
 ## Import und Konvertierung
 
@@ -118,4 +140,6 @@ powershell -ExecutionPolicy Bypass -File pack/build-cli.ps1
 
 ## Lizenzen
 
-Der Quellcode von Schattentanz steht unter [GPL-3.0-only](../../LICENSE). Die eigens erstellten Animationsvorlagen stehen unter [CC0 1.0](../../samples/LICENSE.md). Das Windows-Paket enthält die Lizenztexte und Hinweise zu Node.js und WebView2.
+Der Quellcode von Schattentanz und der mitgelieferte Player-Code stehen unter [GPL-3.0-only](../../LICENSE). Der [Leitfaden zur Weitergabe](../rd/RUNTIME-DISTRIBUTION-085.md) beschreibt Code, Hinweise und Daten der einzelnen Exporte. Das reine Datenpaket enthält weder Player noch Shader. Eine gesonderte Ausnahme für die Einbettung in proprietäre Software ist nicht enthalten.
+
+[CC0 1.0](../../samples/LICENSE.md) gilt für die Originalvorlagen `paper-robot` und `tide-lantern`. Snowpost verwendet die Grafiken und das Rig des Papierkuriers. Für fremde Medien und Engines gelten deren eigene Bedingungen. Das Windows-Archiv enthält die Lizenztexte und Hinweise zu Node.js und WebView2.

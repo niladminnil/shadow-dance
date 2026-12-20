@@ -2,19 +2,37 @@
 
 [简体中文](../../README.md) · [English](en.md) · **日本語** · [Русский](ru.md) · [Deutsch](de.md)
 
-影の舞は、Spine を使った制作フローに対応する、無料のオープンソース 2D ボーンアニメーションエディターです。既存のプロジェクトを読み込んでスライスに直接描き込み、繰り返し作業を CLI、ヘッドレス API、MCP で自動化できます。
+**影の舞（Shadow Dance）v0.8.5** は、無料で使えるオープンソースの 2D ボーンアニメーションエディターです。レイヤー付きの原画にボーンを設定し、スライスに直接描き込み、複数のキャラクターが登場するシーンを組み立てられます。Spine の交換用ファイルの読み込みや、CLI・ヘッドレス API・MCP による作業の自動化にも対応しています。
 
-[Windows x64 ポータブル版](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Windows-x64.zip) · [編集用サンプル](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Examples.zip) · [チェックサム](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/SHA256SUMS.txt) · [リリースノート](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.4) · [操作ガイド（中国語）](../rd/RELEASE-084.md)
+[雪夜の郵便局をブラウザーで体験](https://niladminnil.github.io/shadow-dance/) · [Windows x64 ポータブル版](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Shadow-Dance-v0.8.5-Windows-x64.zip) · [編集用サンプル](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Shadow-Dance-v0.8.5-Examples.zip) · [チェックサム](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/SHA256SUMS.txt)
+
+[![雪の積もった郵便局の前で紙箱の配達ロボットが手を振り、手袋の先から星がこぼれる場面](../images/snowpost-085.png)](https://niladminnil.github.io/shadow-dance/)
+
+**雪夜の郵便局（Snowpost）を試す**　ポインターを動かすと、配達員の顔の向きやマフラーの形が変わります。画面の上半分で押し続けると手を振ります。いったん離し、下半分で押し続けると歩き始めます。オフライン版は WebGL 2 が使える Edge または Chrome で開けます。編集するには `Snowpost-085.ossa.json` を読み込み、`ribbon` スロットのマフラーや雪の降り方を変えてみてください。
+
+[プロジェクトをダウンロード](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Snowpost-085.ossa.json) · [オフライン用 HTML](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Snowpost-085.html) · [リリースノート](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.5) · [操作ガイド（中国語）](../rd/RELEASE-085.md)
+
+## v0.8.5 の主な変更点
+
+- **リグとアニメーション**　**G** で選択した複数のメッシュにウェイトを塗り、平滑化や頂点のロックができます。ひと筆分をまとめて元に戻せます。キーのあるプロパティの横で **∿** を押すと、カーブ上の最も近いキーに移動します。
+- **モーションの転用**　構造の異なるリグに合わせて親階層のワールド方向と足滑りを補正し、補正前後の誤差を確認して別のアニメーションに保存できます。動的な物理演算を含む場合、このサンプリング補正は使えません。
+- **シーン制作**　クリップを重ねてクロスフェードし、複数のキャラクターを同じショットに配置できます。2 軸と 9 つのキー形状で 4 × 4 の格子を変形できます。パーティクルのルールはエミッターごとに最大 8 件です。
+- **レビュー**　新旧の同じフレームとトラックの変更を比較し、ボーンに注釈を付けられます。レビュー用 HTML は 1 ファイルあたり最大 360 フレームで、返信は JSON で取り込めます。指紋は版の照合にのみ使います。**インタラクティブ HTML には編集可能なプロジェクトも含まれます。** 画像だけを共有するときはレビュー用 HTML を選んでください。
+- **納品前の確認**　Spine の出力先バージョンを選んで問題箇所に移動し、修正を個別に取り消せます。Python からの変更案はプレビューで承認して編集履歴に反映します。CLI・MCP・Python で共通の `workflow.run` を使い、フレームの検査や範囲を指定したパラメーター探索ができます。
+
+新しいクリップ、変形、注釈を使うときは `.ossa.json` を別名で保存してください。旧版で保存し直すと、新しい項目が失われる場合があります。
 
 ## Windows ポータブル版
 
-1. `Shadow-Dance-v0.8.4-Windows-x64.zip` をダウンロードし、すべて展開します。
+1. `Shadow-Dance-v0.8.5-Windows-x64.zip` をダウンロードし、すべて展開します。
 2. `Shadow Dance.exe` をダブルクリックします。同じフォルダーにある 3 つの WebView2 DLL もそのまま配置してください。対応 OS は Windows 10／11 x64 です。デスクトップアプリの起動には Microsoft Edge WebView2 Runtime が必要です。
 3. 素材をウィンドウにドロップするか、「ファイル」メニューからテンプレートを開きます。上部の 🌐 から表示言語を切り替えられます。選んだ言語はデスクトップ版に保存されます。
 
 `animcli.exe` が付属しています。ヘッドレスレンダリングには、ローカルの Microsoft Edge を使用します。
 
-## v0.8.4 で自分の絵をパーティクルにする
+## 自分の絵をパーティクルにする
+
+サンプル集には Snowpost と v0.8.4 のパーティクル素材の両方が入っています。
 
 1. 「ファイル」から **星の配達員 · パーティクルと軌跡** を開き、`walk` を選択します。**Alt+4** を押し、変更したいエミッターを選びます。
 2. **粒子ギャラリー** に画像をドロップするか、**新規描画** を選びます。まずは透明なキャンバスに白い星を描き、**画像を保存** を押してみましょう。プロジェクト画像から **コピーを編集** することもできます。
@@ -57,7 +75,11 @@
 
 **Unity と Godot 4 のリアルタイムリグ**はスキン切り替え、メッシュのウェイト、モーションのブレンド、イベント、パーティクルと軌跡に対応します。対応する IK、変換制約、ばねはゲーム内で計算します。一部の組み合わせはサンプリングに切り替わるため、`shadow-dance.runtime.json` を確認してください。
 
-高度なマテリアルは近似され、床との衝突は反映されません。見た目を優先する場合はベイク済みの連番画像か HTML を選んでください。Godot 4.5.1 で描画を確認しました。Unity は C# のオフライン検証まで実施し、**Unity エディターでの読み込み、シェーダーのコンパイル、描画は未検証です。** 検証用に連番画像には `Verify-Unity.ps1`、リグには `Verify-UnityRig.ps1` が付属します。
+リアルタイム用パッケージには自作のパーティクルと軌跡のテクスチャも含まれます。対応する 3 次曲線のパスとスライダーはゲーム内で計算します。高度な合成、衝突、一部の制約はエディターと結果が異なる場合があります。描画結果を固定したい場合はベイクした連番画像を、独自の対応プレイヤーを使う場合は骨格データとテクスチャのみの書き出しを選べます。
+
+自動遷移は初期状態では無効です。Godot では `auto_transitions` を有効にして `set_input` を、Unity では `autoTransitions` を有効にして `SetInput` を使います。全条件またはいずれかの条件が指定時間続いたときに遷移できます。Unity の入力は遷移に使われ、ボーンの駆動には書き出した結果が反映されます。
+
+**検証範囲**　Godot 4.5.1 では実際の描画を確認しました。Unity 向けはソルバーとテクスチャデータを単体の C# テストで確認しました。**Unity エディターでの読み込み、コンポーネントの動作、シェーダーのコンパイル、描画は未検証です。** リグには `Verify-UnityRig.ps1`、連番画像には `Verify-Unity.ps1` が付属します。
 
 ## 読み込みと形式変換
 
@@ -118,4 +140,6 @@ powershell -ExecutionPolicy Bypass -File pack/build-cli.ps1
 
 ## ライセンス
 
-影の舞のソースコードは [GPL-3.0-only](../../LICENSE) で公開しています。オリジナルのアニメーションテンプレートは [CC0 1.0](../../samples/LICENSE.md) です。Windows ポータブル版には Node.js と WebView2 のライセンスおよび通知文書が付属します。
+影の舞のソースコードと同梱のプレイヤーコードは [GPL-3.0-only](../../LICENSE) で公開しています。出力ごとのコード、通知、データについては[配布ガイド](../rd/RUNTIME-DISTRIBUTION-085.md)をご覧ください。データのみのパッケージにプレイヤーやシェーダーは含まれません。クローズドソース製品への組み込みを特別に許可する例外規定はありません。
+
+オリジナルテンプレートの `paper-robot` と `tide-lantern` は [CC0 1.0](../../samples/LICENSE.md) です。Snowpost は紙箱の配達ロボットの原画とリグを使用しています。第三者の素材やエンジンにはそれぞれの利用条件が適用されます。Windows 版には Node.js と WebView2 のライセンスおよび通知文書が付属します。

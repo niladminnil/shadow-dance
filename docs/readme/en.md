@@ -2,19 +2,37 @@
 
 [简体中文](../../README.md) · **English** · [日本語](ja.md) · [Русский](ru.md) · [Deutsch](de.md)
 
-Shadow Dance is a free, open-source 2D skeletal animation editor and an alternative to Spine. Open existing projects, paint directly on sprite slices, and automate repetitive work with the CLI, headless API, or MCP.
+**Shadow Dance v0.8.5** is a free, open-source editor for 2D skeletal animation. Rig layered art, paint directly on sprite slices and cut a scene with multiple characters. Bring in Spine exchange files or automate edits with the CLI, headless API and MCP.
 
-[Windows x64 portable build](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Windows-x64.zip) · [Editable examples](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Examples.zip) · [Checksums](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/SHA256SUMS.txt) · [Release notes](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.4) · [Guide in Chinese](../rd/RELEASE-084.md)
+[Try Snowpost online](https://niladminnil.github.io/shadow-dance/) · [Windows x64 portable](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Shadow-Dance-v0.8.5-Windows-x64.zip) · [Editable examples](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Shadow-Dance-v0.8.5-Examples.zip) · [Checksums](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/SHA256SUMS.txt)
+
+[![The Paper Courier waves outside a snow-covered post office, with sparks trailing from the glove](../images/snowpost-085.png)](https://niladminnil.github.io/shadow-dance/)
+
+**Try Snowpost.** Move the pointer to turn the courier’s head and bend the scarf. Hold in the upper half to wave. Release, then hold in the lower half to walk. The offline page runs in Edge or Chrome with WebGL 2. Open `Snowpost-085.ossa.json` in the editor to change the scarf on the `ribbon` slot or adjust the snowfall.
+
+[Download the project](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Snowpost-085.ossa.json) · [Offline HTML](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Snowpost-085.html) · [Release notes](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.5) · [Guide in Chinese](../rd/RELEASE-085.md)
+
+## What’s new in v0.8.5
+
+- **Rig and animate.** Press **G** to paint or smooth weights and lock vertices across selected meshes. Undo the entire stroke in one step. Click **∿** beside a keyed property to jump to its nearest key on the curve.
+- **Transfer motion.** Preview optional world-space rotation and foot stabilization on a different rig. Compare the measured error before saving a new clip. These corrections use sampling and exclude rigs with dynamic physics.
+- **Build a scene.** Overlap two clips to crossfade, combine characters in a shot and drive a 4 × 4 deformation grid with two inputs and nine key shapes. Add up to eight rules per particle emitter.
+- **Review a revision.** Compare two projects at the same frame, inspect changed tracks and pin notes to a bone. Export up to 360 rendered frames per offline review page and import feedback as JSON. The content fingerprint checks the revision only. **Interactive HTML includes the editable project.** Use the review page when sharing frames alone.
+- **Check delivery.** Inspect a project against a target Spine version, locate issues and undo individual repairs. Preview Python proposals before accepting them into the editor’s undo history. CLI, MCP and Python share `workflow.run` for frame checks and bounded parameter searches.
+
+Save a new `.ossa.json` copy before editing clips, deformations or review notes. Older editors may discard these additions when saving.
 
 ## Windows portable build
 
-1. Download and fully extract `Shadow-Dance-v0.8.4-Windows-x64.zip`.
+1. Download and fully extract `Shadow-Dance-v0.8.5-Windows-x64.zip`.
 2. Double-click `Shadow Dance.exe`. Keep the three WebView2 DLLs beside it. The editor runs on Windows 10 or 11 x64 and requires the Microsoft Edge WebView2 Runtime.
 3. Drag assets into the window or open a template from the File menu. Use the globe button in the top bar to change the interface language. The desktop app remembers your selection.
 
 The archive includes `animcli.exe`. Headless rendering uses the local installation of Microsoft Edge.
 
-## Make a particle in v0.8.4
+## Draw your own particle
+
+The example archive includes Snowpost and the particle artwork from v0.8.4.
 
 1. Open **File → Starlight Courier · Particles and trails**, choose `walk` and press **Alt+4**. Select the emitter you want to change.
 2. Open **Particle art**. Drop an image into the library or select **Draw new**. For a quick test, draw a small white star on a transparent canvas and click **Save texture**. You can also select a project image and choose **Edit a copy**.
@@ -57,7 +75,11 @@ Open **Starlight Courier · Particles and trails** from the File menu. Scrub `wa
 
 **Unity and Godot 4 runtime rigs** support skin changes, mesh weights, clip blending, events and live particles and trails. Supported IK, transform constraints and springs run in the game. Some combinations fall back to sampling. Check `shadow-dance.runtime.json` before integrating a rig.
 
-For exact appearance, choose baked frames or interactive HTML. Native rigs approximate advanced materials and omit floor collisions. Godot 4.5.1 was tested with rendered frames. Unity validation covered offline C# only. **Unity Editor import, shader compilation and rendering still need verification.** Use `Verify-Unity.ps1` for baked frames and `Verify-UnityRig.ps1` for runtime rigs.
+Native packages now carry custom particle and trail textures. Supported cubic paths and sliders run in real time. Advanced blending, collisions and some constraints can differ from the editor. Choose baked frames for a fixed visual result, or export just rig data and textures for your own compatible player.
+
+Enable `auto_transitions` and call `set_input` in Godot, or enable `autoTransitions` and call `SetInput` in Unity. Automatic transitions are off by default. You can require any or all conditions to hold for a set time. Unity uses these inputs for transitions. Bone drivers follow the exported motion.
+
+**Test coverage.** Godot 4.5.1 was tested with rendered frames. Standalone C# tests covered the solver and texture data for Unity. **Unity Editor import, components, shader compilation and rendering remain unverified.** Run `Verify-UnityRig.ps1` for rigs or `Verify-Unity.ps1` for baked frames.
 
 ## Import and conversion
 
@@ -118,4 +140,6 @@ powershell -ExecutionPolicy Bypass -File pack/build-cli.ps1
 
 ## License
 
-Shadow Dance source code is licensed under [GPL-3.0-only](../../LICENSE). The original animation templates are released under [CC0 1.0](../../samples/LICENSE.md). The Windows package includes the Node.js and WebView2 license and notice files.
+Shadow Dance source and the bundled player code are licensed under [GPL-3.0-only](../../LICENSE). The [distribution guide](../rd/RUNTIME-DISTRIBUTION-085.md) describes the code, notices and data in each export. The data-only package omits player code and shaders. No proprietary embedding exception is included.
+
+[CC0 1.0](../../samples/LICENSE.md) covers the original `paper-robot` and `tide-lantern` templates. Snowpost uses the Paper Courier artwork and rig. Third-party assets and engines carry their own terms. The Windows archive includes the Node.js and WebView2 licenses and notices.
