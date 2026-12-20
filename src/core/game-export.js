@@ -1,4 +1,5 @@
 // 将活动外观的每个动作烘焙到同一世界坐标系。独立采样，不移动编辑器时间线。
+import {licenseFiles} from './runtime-license.js'
 import { Skeleton } from './skeleton.js'
 import { animationDuration, cloneDoc } from './spine.js'
 import { zip } from './zip.js'
@@ -152,7 +153,7 @@ function addPlayers(files, manifest, standalone = true) {
   const {variants, ...data} = manifest
   if (variants) data.skins = variants.map(v=>({name:v.skin,folder:v.folder}))
   files.push(...godotFiles(data, standalone), ...unityFiles(data, standalone))
-  if (standalone) files.push({name:'README.md',data:guide})
+  if (standalone) files.push(...licenseFiles(),{name:'README.md',data:guide})
 }
 
 export async function exportGamePack(state, renderer, opts = {}) {

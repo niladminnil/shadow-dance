@@ -3,7 +3,7 @@
 import { DEG, RAD, cosD, sinD, atan2D, clamp, lerp, normalizeAngle, parseColor, applyCurve, curveFn, locateKey } from './math.js'
 import { animationDuration } from './spine.js'
 import { sampleParticles } from './particles.js'
-import { applyControls, applyDynamics } from './motion.js'
+import { applyControls, applyDynamics, inputValues } from './motion.js'
 import { mapTransform, applySlider, spineBezier } from './spine43.js'
 
 export const TIMELINE_LABEL = {
@@ -1325,6 +1325,11 @@ export class Skeleton {
     }
     this.attachmentSource.set(attachment, source)
     return attachment
+  }
+
+  // On-demand access keeps particle previews and standalone playback on the same curves.
+  sampleInputs() {
+    return inputValues(this,this.animations[this.animName],this.time,sampleMulti)
   }
 
   clearAttachmentCache() { this.attachmentCache.clear() }

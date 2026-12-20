@@ -7,7 +7,17 @@ import {el,row,field,button,nameOf,read} from './studio-form.js'
 import {createTranslator} from '../i18n/index.js'
 import {studioMessages} from '../i18n/studio.js'
 
-const t=createTranslator({...studioMessages,...videoMessages})
+const t=createTranslator({...studioMessages,...videoMessages,
+  '父链世界方向修正':['Match world directions','親階層の方向補正','Мировые направления','Weltausrichtung'],
+  '接地防滑':['Foot stabilization','接地補正','Фиксация стоп','Fußstabilisierung'],
+  '修正采样率':['Correction FPS','補正 FPS','Частота коррекции','Korrektur-FPS'],
+  '源支撑脚':['Source foot','元の足','Исходная стопа','Quellfuß'],
+  '目标支撑脚':['Target foot','対象の足','Целевая стопа','Zielfuß'],
+  '修正会采样旋转或根位移，原动作保留。':['Correction samples rotation or root motion. The original clip is kept.','回転またはルート移動をサンプリングし、元のアニメを保持します。','Коррекция дискретизирует вращение или движение корня. Оригинал сохраняется.','Korrekturen tasten Drehung oder Root-Bewegung ab. Das Original bleibt erhalten.'],
+  '接地采样数':['Contact samples','接地サンプル数','Контактных отсчётов','Bodenkontaktpunkte'],
+  '脚滑':['Slip','足滑り','Скольжение','Rutschen'],
+  '保留原根位移':['Original root retained','ルートを保持','Исходный корень сохранён','Originalbewegung beibehalten'],
+})
 const roleNames={
   hips:'骨盆位移',spine:'躯干',head:'头部',
   leftUpperArm:'左上臂',leftForearm:'左前臂',leftHand:'左手',
@@ -193,6 +203,15 @@ function transferForm({doc,bones,status},body,preview,generate,invalidate){
   const clip=field(source,'源动作','',[])
   const factor=field(source,'位移比例',0,{min:0,max:1e6})
   const partial=field(source,'允许跳过不兼容轨道',false)
+  const options=row(body)
+  const world=field(options,t('父链世界方向修正'),false)
+  const contact=field(options,t('接地防滑'),false)
+  const fps=field(options,t('修正采样率'),30,{min:1,max:240})
+  el(body,'p',t('修正会采样旋转或根位移，原动作保留。'))
+  const support=el(body,'div')
+  contact.onchange=()=>{support.hidden=!contact.checked}
+  contact.onchange()
+  let pairs=[]
   el(body,'h4','骨骼映射')
   const table=el(body,'div')
   let sequence=0,from,retargetAnimation,choices=[]
@@ -200,6 +219,16 @@ function transferForm({doc,bones,status},body,preview,generate,invalidate){
   clip.onchange=()=>{
     table.replaceChildren()
     const roles=guessMotionMapping(from)
+    support.replaceChildren()
+    pairs=['leftFoot','rightFoot'].map((role,i)=>{
+      const line=row(support),suffix=' '+(i+1)
+      const key=Object.keys(roles).find(k=>roles[k]===role)
+      const target=key && (bones.includes(key)?key:targets.get(role))
+      const pair=[field(line,t('源支撑脚')+suffix,key,['',...from.bones.map(b=>b.name)]),
+        field(line,t('目标支撑脚')+suffix,target,['',...bones])]
+      for (const input of pair) input.setAttribute('aria-label',input.parentNode.firstChild.textContent)
+      return pair
+    })
     choices=Object.keys(from.animations[clip.value].bones||{}).map((key,i)=>{
       const target=bones.includes(key)?key:targets.get(roles[key])
       const select=field(i%2?table.lastElementChild:row(table),key,target,['',...bones])
@@ -230,8 +259,18 @@ function transferForm({doc,bones,status},body,preview,generate,invalidate){
   }
   return {build(){
     const mapping=Object.fromEntries(choices.filter(([,select])=>select.value).map(([name,select])=>[name,select.value]))
-    const result=retargetAnimation(from,doc,{mapping,animation:clip.value,scale:read(factor)||undefined,allowPartial:read(partial)})
-    const {tracks,keys,warnings}=result.report
-    return {...result,source:clip.value,summary:t('{tracks} 轨 · {keys} 键 · {count} 条提示',{tracks,keys,count:warnings.length})}
+    const selected=pairs.map(([a,b])=>[a.value,b.value]).filter(([a,b])=>a || b)
+    if (contact.checked && (selected.some(([a,b])=>!a || !b) || new Set(selected.map(([a])=>a)).size!==selected.length))
+      throw Error(t('源支撑脚')+' / '+t('目标支撑脚'))
+    const result=retargetAnimation(from,doc,{mapping,animation:clip.value,scale:read(factor)||undefined,allowPartial:read(partial),
+      worldRotation:world.checked,feet:contact.checked ? Object.fromEntries(selected) : null,
+      sampleFps:contact.checked || world.checked ? read(fps) : undefined})
+    const {tracks,keys,warnings,worldRotation,contact:ground}=result.report
+    let summary=t('{tracks} 轨 · {keys} 键 · {count} 条提示',{tracks,keys,count:warnings.length})
+    const diff=(metric,unit='')=> ' RMS '+metric.before.rms.toFixed(3)+unit+' → '+metric.after.rms.toFixed(3)+unit
+    if (worldRotation) summary+=' · '+t('父链世界方向修正')+diff(worldRotation,'°')
+    if (ground) summary+=' · '+t('接地采样数')+' '+ground.contactSamples+'/'+ground.samples+' · '+t('脚滑')+diff(ground)
+      +(ground.applied ? '' : ' · '+t('保留原根位移'))
+    return {...result,source:clip.value,summary}
   }}
 }

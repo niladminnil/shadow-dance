@@ -1,3 +1,4 @@
+import {actorCuts,cutText} from './actor-cuts.js'
 import { el,row,field,read,button,table,values,nameOf,setItem,moveItem } from './studio-form.js'
 import { Compositor,renderOrder,sceneLength,renderSceneSequence,blends,effects } from '../core/composition.js'
 import { State } from '../editor/state.js'
@@ -58,10 +59,18 @@ export function scenes(ctx) {
   button(r,'保存镜头',()=>{
     const next={name:nameOf(title),duration:read(duration),start:values(camera.start),end:values(camera.end),output:read(out),
       nodes:shot ? nodes : [{kind:'actor',name:'A',clip:s.animName||'',opacity:1,x:0,y:0,scale:1,speed:1}]}
+    if(nodes.some(n=>n.segments?.some(seg=>seg.start+seg.length>next.duration+1e-8)))throw Error(cutText('请检查时长、嵌套或三段重叠'))
     change('镜头',d=>setItem(d.shots ||= [],shot?index:-1,next),{shot:index})
   },'sd-primary')
   if (shot) {
     for (const [label,step] of [['提前',-1],['推后',1]]) button(r,label,()=>change('调整镜头',()=>moveItem(shots,index,step),{shot:index+step})).disabled=!shots[index+step]
+    button(r,cutText('复制镜头'),()=>change(cutText('复制镜头'),()=>{
+      const copy=structuredClone(shot)
+      let i=2
+      while(shots.some(s=>s.name===shot.name+' '+i))i++
+      copy.name=shot.name+' '+i
+      shots.splice(index+1,0,copy)
+    },{shot:index+1}))
     button(r,'删除镜头',()=>{if(confirm('删除该镜头和所有节点？'))change('移除镜头',()=>shots.splice(index,1))},'sd-remove')
   }
   el(tools,'h4','角色库 · 另一个影舞工程')
@@ -95,6 +104,7 @@ export function scenes(ctx) {
   button(r,'导出 ZIP',()=>ctx.exportScenes()).disabled=!shots.length
   button(r,'WebM',()=>ctx.exportScenes(true),'sd-primary').disabled=!shots.length
   if (!shot) return
+  actorCuts(ctx,shot,index)
   const old=nodes[edit.node]
   el(p,'h4','合成节点 · '+shot.name)
   el(p,'p','角色和图片提供画面。效果处理一路输入，混合节点把 B 合成到 A 上。选择输出节点可单独查看其中一层。')
@@ -136,6 +146,10 @@ export function scenes(ctx) {
   }
   button(row(p),'保存节点',()=>{
     const next={kind,name:nameOf(name),...values(fields),...extra,layout:old?.layout}
+    if(old?.segments?.length){
+      if(kind!=='actor'||(old.source||'')!==next.source)throw Error(cutText('先移除片段再更换角色或类型'))
+      next.segments=old.segments
+    }
     if(old && old.kind==='actor' && kind!=='actor' && nodes.some(n=>n.follow===old.name)) throw new Error('请先解除布料绑定')
     if (kind==='image' && !next.image) throw new Error('请先从导入菜单加入图片')
     const result=nodes.map(n=>({...n}))

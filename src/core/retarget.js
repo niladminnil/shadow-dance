@@ -1,5 +1,6 @@
 // Transfer local, setup-relative animation channels between normalized editor docs.
-// No sampling: time, steps and Bezier handles must be representable on the target.
+// Default path preserves time, steps and Bezier handles. World corrections require opt-in.
+import { refineRetarget } from './retarget-contact.js'
 import { animationDuration } from './spine.js'
 import { curveOf } from './math.js'
 
@@ -209,7 +210,8 @@ export function retargetAnimation(sourceDoc,targetDoc,options={}) {
   if (from.color) animation.color=from.color
   if (from.duration!=null) animation.duration=from.duration
   if (animationDuration(animation)<animationDuration(from)) animation.duration=animationDuration(from)
-  for (const [,tracks] of [...bones,...slots]) for (const keys of Object.values(tracks)) {
+  if (options.worldRotation || options.feet) refineRetarget(sourceDoc,targetDoc,animation,options,report)
+  for (const [,tracks] of [...Object.entries(animation.bones),...slots]) for (const keys of Object.values(tracks)) {
     report.tracks++
     report.keys+=keys.length
   }

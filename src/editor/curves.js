@@ -8,6 +8,29 @@ export const keyRef=(row,key)=>({group:row.kind,name:row.name,track:row.track,ti
   ...(row.skinName!=null ? {skinName:row.skinName}:{})})
 export const sameKey=(a,b)=>a.group===b.group && a.name===b.name && a.track===b.track && a.skinName===b.skinName && Math.abs(a.time-b.time)<1e-5
 
+// Combined X/Y channels and Spine split tracks share one inspector field.
+// Match the evaluator's split-axis precedence when both encodings exist.
+export function boneProperty(track,channel=0) {
+  if (track === 'rotate') return 'rotation'
+  const parts = /^(translate|scale|shear)([xy]?)$/i.exec(track || '')
+  if (!parts) return null
+  const axis = parts[2].toLowerCase() || (channel ? 'y' : 'x')
+  return parts[1] === 'translate' ? axis : parts[1]+axis.toUpperCase()
+}
+
+export function propertyTracks(tracks) {
+  const result = new Map()
+  for (const [track,keys] of Object.entries(tracks || {})) {
+    if (!keys?.length) continue
+    const pair = ['translate','scale','shear'].includes(track)
+    for (let channel=0; channel<(pair?2:1); channel++) {
+      const prop = boneProperty(track,channel)
+      if (prop && (!pair || !result.has(prop))) result.set(prop,{track,channel,keys})
+    }
+  }
+  return result
+}
+
 function properties(row) {
   const {track,kind}=row
   const scalar=(name,def=0,unit=false)=>({label:name,

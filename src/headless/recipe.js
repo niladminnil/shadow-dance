@@ -22,5 +22,5 @@ export function expandRecipe({extension,params={},expectedHash}) {
     }
     return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,fill(v)]))
   }
-  return {expectedHash,commands:fill(extension.commands),checks:fill(extension.checks),alternatives:fill(extension.alternatives)}
+  return {expectedHash,adjust:fill(extension.adjust),commands:fill(extension.commands),checks:fill(extension.checks),alternatives:fill(extension.alternatives)}
 }

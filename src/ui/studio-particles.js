@@ -1,3 +1,4 @@
+import { particleRules } from './particle-rules.js'
 import { artworkShelf } from './particle-art.js'
 import { artText } from './particle-labels.js'
 import { emitterGizmo } from './fx-gizmo.js'
@@ -112,6 +113,7 @@ export function particles(ctx) {
   const look=row(emitter)
   add(look,'seed','随机种子')
   button(look,'换一组',()=>{draft.seed=fields.seed.valueAsNumber=Math.floor(Math.random()*2147483647);changed()})
+  particleRules(ctx,draft,group,fields,changed)
   const area=group('发射区域')
   const pos=row(area)
   add(row(area),'area','形状',[['box','矩形'],['ellipse','椭圆']])

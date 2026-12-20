@@ -2,7 +2,7 @@
 import { clamp, curveOf } from '../core/math.js'
 import { ensureTrack } from '../core/skeleton.js'
 import { editorPalette } from './theme-palette.js'
-import { curveChannels, keyRef, sameKey, plotCurve, setHandle } from './curves.js'
+import { boneProperty, propertyTracks, curveChannels, keyRef, sameKey, plotCurve, setHandle } from './curves.js'
 import { createTranslator, formatDecimal, onLocaleChange } from '../i18n/index.js'
 import { editorMessages } from '../i18n/editor.js'
 import { timelineWorkflowMessages } from '../i18n/timeline-workflow.js'
@@ -35,6 +35,7 @@ export class Timeline {
     window.addEventListener('resize', () => this.resize())
     state.on('keys', () => this.draw())
     state.on('time', () => this.draw())
+    state.on('inspect-channel',prop=>this.inspectChannel(prop))
     state.on('anim', () => { this.scrollT = 0; this.draw() })
     state.on('sel', () => this.draw())
     state.on('rebuild', () => this.draw())
@@ -143,6 +144,11 @@ export class Timeline {
   jumpToKeyframe(direction) {
     const time = this.adjacentKeyframe(direction)
     if (time == null) return false
+    this.revealTime(time)
+    return true
+  }
+
+  revealTime(time) {
     const width = Math.max(0, this.w - LABEL_W)
     const margin = Math.min(26, width / 4)
     const x = this.t2x(time)
@@ -150,7 +156,37 @@ export class Timeline {
     if (x > this.w - margin) this.scrollT = Math.max(0, time - (width - margin) / this.pxPerSec)
     if (this.state.playing) this.state.setPlaying(false)
     this.state.setTime(time)
-    return true
+  }
+
+  inspectChannel(prop) {
+    const s = this.state, name = s.sel.bone
+    const field = propertyTracks(s.doc.animations[s.animName]?.bones?.[name]).get(prop)
+    if (!field) return
+    const {track,channel,keys} = field
+    const time = k => k.time || 0
+    const nearest = keys.reduce((a,b) => Math.abs(time(a)-s.time) <= Math.abs(time(b)-s.time) ? a : b)
+    const row = {kind:'bone',name,track}
+    s.sel.keys = [keyRef(row,nearest)]
+    this.revealTime(time(nearest))
+    this.focusChannel(row,channel)
+    document.getElementById('btn-mode-graph').click()
+    const index = this.graph.channels.findIndex(c=>c.id === this.activeChannel)
+    this.channelScroll = Math.max(0,index-this.graph.len+1)
+    this.draw()
+  }
+
+  focusChannel(row,channel=0) {
+    const s = this.state
+    this.activeChannel = JSON.stringify([row.kind,row.name,row.track,channel])
+    if (row.kind === 'bone') {
+      s.channelFocus = {anim:s.animName,name:row.name,track:row.track,prop:boneProperty(row.track,channel)}
+      const tracks = s.doc.animations[s.animName]?.bones?.[row.name] || {}
+      const index = 1 + Object.keys(tracks).filter(name=>Array.isArray(tracks[name]) && tracks[name].length).indexOf(row.track)
+      if (index > 0 && (this.rowY(index)<RULER_H || this.rowY(index)+ROW_H>this.h)) {
+        this.scrollY = Math.max(0,(index+1)*ROW_H-this.h+RULER_H)
+      }
+      s.selectBone(row.name)
+    } else if (row.kind==='slot') s.selectSlot(row.name)
   }
 
   fitDurationScale() {
@@ -294,7 +330,9 @@ export class Timeline {
       if (y > this.h || y + ROW_H < RULER_H) continue
       const r = rows[i]
       const isHead = r.kind.endsWith('Head') || r.kind === 'drawOrder' || r.kind === 'events'
-      ctx.fillStyle = isHead ? colors.group : (i % 2 ? colors.stripe : colors.surface)
+      const f = s.channelFocus
+      const active = r.kind === 'bone' && f?.anim === s.animName && f.name === r.name && f.track === r.track && this.keyframeScope?.kind === 'bone'
+      ctx.fillStyle = active ? colors.curveSelection : isHead ? colors.group : (i % 2 ? colors.stripe : colors.surface)
       ctx.fillRect(LABEL_W, y, W - LABEL_W, ROW_H)
       if (isHead) {
         ctx.strokeStyle = colors.groupRule
@@ -425,8 +463,9 @@ export class Timeline {
   // ---------------------------------------------------------------- 曲线图
   drawGraph(ctx) {
     const s=this.state
-    const focus=s.sel.keys[0]
     const scope=this.keyframeScope
+    const key=s.sel.keys[0]
+    const focus=key && (!scope || (scope.kind===key.group && scope.name===key.name) || !['bone','slot'].includes(key.group)) ? key : null
     const rows=s.timelineRows({allBones:true})
     const channels=curveChannels(rows,this.colors.channels)
     const primary=channels.filter(c=>focus ? c.row.name===focus.name && c.row.kind===focus.group && c.row.track===focus.track
@@ -505,7 +544,8 @@ export class Timeline {
       if (p.x<LABEL_W) {
         const tr=g.list[Math.floor((p.y-61)/21)]
         if (tr) {
-          this.activeChannel=tr.id
+          if (tr.row.kind==='bone' || tr.row.kind==='slot') s.sel.keys=[]
+          this.focusChannel(tr.row,tr.channel)
           this.draw()
         }
         return
@@ -523,6 +563,7 @@ export class Timeline {
         this.drag={type:'handle',hit,bounds}
       } else {
         s.sel.keys=[keyRef(tr.row,key)]
+        this.focusChannel(tr.row,tr.channel)
         s.setTime(key.time || 0)
         const pos=tr.keys.indexOf(key)
         this.drag={type:'gkey',hit,bounds,startT:key.time || 0,startX:p.x,startY:p.y,startV:tr.read(key),
@@ -552,6 +593,7 @@ export class Timeline {
       } else if (!exists) {
         s.sel.keys = [ref]
       }
+      if (s.sel.keys.length === 1 && !e.shiftKey && !e.ctrlKey) this.focusChannel(hit.row)
       s.setTime(hit.key.time || 0)
       this.drag = { type: 'key', refs: s.sel.keys.slice(), startT: this.x2t(p.x), anchor:ref.time, moved: false }
       s.emit('sel')

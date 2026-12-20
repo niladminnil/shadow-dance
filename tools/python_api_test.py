@@ -83,6 +83,16 @@ class PythonExampleTest(unittest.TestCase):
                 check = {"anim": "walk", "time": 0.25, "width": 128, "height": 128}
                 with self.assertRaises(EditError):
                     app.preview(steps, [dict(check, pixelHash="incorrect")])
+                search = [{"name":"bone.update","args":{"name":"root","x":50}}]
+                corrected = app.preview(search, [dict(check, maxChanged=0)],
+                                        adjust={"step":0,"field":"x","min":0,"max":50,"increment":25})
+                self.assertEqual(corrected.frames[0]["changedPixels"], 0)
+                self.assertEqual(search[0]["args"]["x"], 50)
+                self.assertEqual(app.info()["contentHash"], initial["contentHash"])
+                moved = app.preview(search, [dict(check, minChanged=10, tolerance=1)])
+                app.commit(moved)
+                self.assertTrue(app.render(moved).startswith(b"\x89PNG"))
+                app.undo(moved)
                 plan = app.preview(steps, [check])
                 self.assertEqual(plan.before, initial["contentHash"])
                 self.assertNotEqual(plan.before, plan.after)

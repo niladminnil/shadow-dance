@@ -39,6 +39,14 @@ const dry=await call('workflow.run',request,{dryRun:true})
 assert.equal(dry.result.frames.length,2)
 assert.notEqual(dry.contentHashAfter,expectedHash)
 assert.equal((await info()).contentHash,expectedHash)
+const search={commands:[{name:'bone.update',args:{name:'root',x:50}}],
+  checks:[{anim:'walk',time:.25,maxChanged:0,region:[0,0,256,256],minPixels:100}],
+  adjust:{step:0,field:'x',min:0,max:50,increment:25}}
+const corrected=await call('workflow.run',search,{dryRun:true})
+assert.equal(corrected.result.adjustment.value,0)
+assert.equal(corrected.result.failures.length,2)
+assert.equal(corrected.result.frames[0].changedPixels,0)
+assert.equal((await info()).contentHash,expectedHash)
 const wrong={...request,checks:[{...checks[0],pixelHash:'wrong'}]}
 assert.match(await call('workflow.run',wrong,{},true),/Frame mismatch/)
 assert.equal((await info()).contentHash,expectedHash)

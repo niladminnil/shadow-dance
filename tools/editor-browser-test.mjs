@@ -182,6 +182,28 @@ try {
   assert.equal(raw[2], 1.8)
   await page.keyboard.press('Control+z')
   assert.deepEqual(await times(), [0,0.5,1.8])
+  const started = performance.now()
+  const original = await page.evaluate(()=>JSON.stringify(OSSA.state.doc))
+  const inspect = page.locator('#inspector-body [data-act="curve-y"]')
+  await inspect.click()
+  assert.deepEqual(await page.evaluate(()=>{
+    const {state:s,timeline:t} = OSSA
+    return [t.mode,t.graph.chosen.row.track,t.graph.chosen.channel,s.sel.keys.length,s.channelFocus.prop]
+  }),['graph','translate',1,1,'y'])
+  assert.equal(await inspect.getAttribute('aria-current'),'true')
+  const toX = await page.evaluate(()=>{
+    const t = OSSA.timeline, rect = t.canvas.getBoundingClientRect()
+    const index = t.graph.list.findIndex(c=>c.row.track==='translate' && c.channel===0)
+    return [index,rect.x+76,rect.y+71+index*21]
+  })
+  assert.ok(toX[0]>=0, 'the paired X channel remains visible')
+  await page.mouse.click(toX[1],toX[2])
+  assert.equal(await page.locator('#inspector-body [data-act="curve-x"]').getAttribute('aria-current'),'true')
+  await page.locator('#btn-mode-dope').click()
+  await page.mouse.click(middle.x,middle.y)
+  assert.equal(await page.evaluate(()=>OSSA.state.channelFocus.name),'root')
+  assert.equal(await page.evaluate(()=>JSON.stringify(OSSA.state.doc)),original)
+  console.log('PASS D inspector Y → curve → inspector X → sheet without editing',Math.round(performance.now()-started),'ms')
   assert.deepEqual(errors, [])
   console.log('PASS C Shift 多键、帧吸附、双向跨键、Alt 非整帧拖动与撤销')
 } finally {

@@ -1,5 +1,6 @@
 // Compile deterministic birth parameters, never frames or mesh samples.
 // Both native players integrate age, forces, colors, width and strip geometry live.
+import {particleSprite} from '../render/particle-sprites.js'
 import {Skeleton} from './skeleton.js'
 import {normalizeEmitter,fxValue,LIMITS} from './particles.js'
 
@@ -8,8 +9,8 @@ const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)/255)
 const keys=(p,k)=>p.curves?.[k]?.flatMap(a=>[a.time,a.value])||[0,p[k]]
 const life=(p,k)=>p.lifeCurves?.[k]?.flatMap(a=>[a.time,a.value])||[0,1]
 const colors=keys=>keys.flatMap(a=>[a.time,...rgb(a.color)])
-const defaults={collision:false,floorY:0,restitution:.55,trailImage:'',uvRepeat:1,uvSpeed:0}
-const known=new Set(('name enabled seed shape image originalColor blend bone clip slot layer space event x y area width height start end warm rate burst life angle spread speed variance gravity wind drag sway spin size endSize color endColor opacity fade trailWidth trailDuration trailTaper trailOpacity trailMaterial halo curves lifeCurves colorKeys gradient noise noiseFrequency').split(' '))
+const defaults={collision:false,floorY:0,restitution:.55}
+const known=new Set(('name enabled seed shape image originalColor blend bone clip slot layer space event x y area width height start end warm rate burst life angle spread speed variance gravity wind drag sway spin size endSize color endColor opacity fade trailWidth trailDuration trailTaper trailOpacity trailMaterial trailImage uvRepeat uvSpeed halo curves lifeCurves colorKeys gradient noise noiseFrequency').split(' '))
 function hash(n){
   n=Math.imul(n^(n>>>16),0x7feb352d)
   n=Math.imul(n^(n>>>15),0x846ca68b)
@@ -95,7 +96,19 @@ function outline(shape){
   }
   return result
 }
-export function nativeEffects(doc,skins,clips,warnings){
+// IDs are one-based for legacy readers with no texture field. Pack each source
+// once, including images shared between slots, particle sprites and strips.
+function texture(image,images){
+  if(!image)return 0
+  if(!images.has(image))images.set(image,images.size)
+  return images.get(image)+1
+}
+function quad(image){
+  const aspect=(image.naturalWidth||image.width||1)/(image.naturalHeight||image.height||1)
+  const x=.5*Math.min(1,aspect),y=.5*Math.min(1,1/aspect)
+  return [-x,y,x,y,x,-y,-x,-y]
+}
+export function nativeEffects(doc,skins,clips,warnings,assets,images=new Map()){
   const items=doc.studio?.particles
   if(!items?.length)return
   const sk=new Skeleton(doc),fx=[]
@@ -114,14 +127,26 @@ export function nativeEffects(doc,skins,clips,warnings){
     if(unknown.length)warn('未支持字段 '+unknown.join('、')+'，保留基础运动。')
     if(raw.collision)warn('当前原生实时包不计算地面碰撞，运动按自由轨迹继续。')
     for(const k of ['lifeCurves','gradient','colorKeys'])if(raw[k]&&!p[k])warn('无效曲线 '+k+' 未导出。')
-    if(p.image||p.halo||p.layer==='slot'||!['normal','additive'].includes(p.blend))
-      warn('自定义贴图、柔光、插槽层级或高级混合将近似为程序化图形、前后景和普通或加法混合。')
+    const ribbon=bone>=0&&!!(p.trailWidth||p.curves?.trailWidth)&&p.trailOpacity>0
+    function resolve(key,allowResolve){
+      if(!p[key])return
+      const entry=assets?.images?.get(p[key])||(allowResolve&&assets?.resolve?.(p[key]))
+      if(entry?.kind!=='region'&&entry?.image)return entry.image
+      warn(key+' 缺失或为图集区域，回退至内置形状。')
+    }
+    const sprite=resolve('image',true),strip=resolve('trailImage',false)
+    const mask=name=>typeof document!=='undefined'?particleSprite(name).image:null
+    const image=sprite||mask(p.shape)
+    const trail=ribbon&&(strip||mask('ribbon-'+p.trailMaterial))
+    if(!image||ribbon&&!trail)warn('无画布，缺少的内置形状或条带材质采用顶点色近似。')
+    if(!strip&&(p.uvRepeat!==1||p.uvSpeed))warn('uvRepeat、uvSpeed 只用于自定义拖尾纹理。')
+    if(p.halo||p.layer==='slot'||!['normal','additive'].includes(p.blend))
+      warn('柔光、插槽层级或高级混合将近似为无柔光、前后景和普通或加法混合。')
     if(raw.curves&&(!p.curves||Object.keys(raw.curves).some(k=>!['rate','speed','size','opacity','trailWidth'].includes(k))))
       warn('无效或额外的曲线通道未导出。')
     for(const clip of clips){
       if(p.clip&&clip.name!==p.clip)continue
       const {burst,stream}=schedule(p,clip.duration,doc.animations[clip.name]?.events||[],consume)
-      const ribbon=bone>=0&&!!(p.trailWidth||p.curves?.trailWidth)&&p.trailOpacity>0
       const detached=p.space==='trail'&&bone>=0
       const history=[]
       if(ribbon||detached)for(const layers of skins){
@@ -136,7 +161,7 @@ export function nativeEffects(doc,skins,clips,warnings){
         }
         history.push({values})
       }
-      fx.push({clip:clip.name,bone,burst,stream,history,ribbon,detached,originX:p.x,originY:p.y,
+      const program={clip:clip.name,bone,burst,stream,history,ribbon,detached,originX:p.x,originY:p.y,
         start:p.start,stop:p.end||clip.duration,life:p.life,fade:p.fade,instant:!!p.burst,
         spark:p.shape==='spark',outline:outline(p.shape),soft:['glow','smoke'].includes(p.shape),
         behind:p.layer==='behind',add:p.blend==='additive',sway:p.sway,wind:p.wind,gravity:p.gravity,drag:p.drag,
@@ -144,9 +169,21 @@ export function nativeEffects(doc,skins,clips,warnings){
         trailOpacity:p.trailOpacity,noise:p.noise??0,omega:(p.noiseFrequency??1.5)*2*Math.PI,
         lifeSize:life(p,'size'),lifeAlpha:life(p,'opacity'),lifeSpeed:life(p,'speed'),lifeSpin:life(p,'spin'),
         colors:p.gradient?colors(p.gradient):[0,...rgb(p.color),1,...rgb(p.endColor)],
-        tint:p.colorKeys?colors(p.colorKeys):[0,1,1,1]})
+        tint:p.colorKeys?colors(p.colorKeys):[0,1,1,1]}
+      // Match the editor's back-to-front strip then sprite passes. Detached
+      // sprites reuse the strip history without duplicating large JSON arrays.
+      if(ribbon&&(image||trail)){
+        fx.push({...program,burst:[],stream:[],detached:false,textureId:texture(trail,images),
+          repeatU:!!strip,uvRepeat:strip?p.uvRepeat:1,uvSpeed:strip?p.uvSpeed:0})
+        program.ribbon=false
+        program.history=[]
+        if(detached)program.historyId=fx.length
+      }
+      if(image)Object.assign(program,{textureId:texture(image,images),original:!!sprite&&!!p.originalColor,
+        outline:quad(image),soft:false})
+      fx.push(program)
     }
   }
-  if(fx.length)warnings.add('实时粒子按已编译的出生参数求值，形状与条带材质采用顶点色近似。脱离与拖尾历史使用原动作锚点，不重放游戏中的手动偏移。精确外观请使用烘焙帧包。')
+  if(fx.length)warnings.add('实时粒子按已编译的出生参数求值。脱离与拖尾历史使用原动作锚点，不重放游戏中的手动偏移。精确外观请使用烘焙帧包。')
   return fx.length?fx:undefined
 }

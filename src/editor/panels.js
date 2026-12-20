@@ -1,3 +1,4 @@
+import { propertyTracks } from './curves.js'
 // 骨匠 OSSA — 面板：层级 / 属性 / 资源 / 动画 / 菜单 / 对话框
 import { parseColor, formatColor, colorCss, colorToHexInput, fmtNum, escapeHtml, clamp } from '../core/math.js'
 import { docStats, animationDuration } from '../core/spine.js'
@@ -486,6 +487,22 @@ export class Panels {
       html += `<div class="insp-empty">${h("选中骨骼或插槽以编辑属性。")}</div>`
     }
     renderPanel(el, html)
+    if (s.sel.activeObject === 'bone' && s.animName) {
+      const fields = propertyTracks(s.doc.animations[s.animName]?.bones?.[s.sel.bone])
+      for (const input of el.querySelectorAll('input.num[data-scope="bone"]')) {
+        const prop = input.dataset.prop
+        if (!fields.has(prop)) continue
+        const link = document.createElement('button')
+        link.className = 'channel-link'
+        link.dataset.act = 'curve-' + prop
+        link.textContent = '∿'
+        link.title = linkText('查看最近关键帧的曲线 · {label}',{label:t(NUM_LABELS[prop])})
+        link.setAttribute('aria-label',link.title)
+        const f = s.channelFocus
+        if (f?.anim === s.animName && f.name === s.sel.bone && f.prop === prop) link.setAttribute('aria-current','true')
+        input.after(link)
+      }
+    }
   }
 
   editableAttachment() {
@@ -537,6 +554,7 @@ export class Panels {
     if (!btn) return
     const s = this.state
     const act = btn.dataset.act
+    if (act.startsWith('curve-')) { s.emit('inspect-channel',act.slice(6)); return }
     if (act === 'key-all') { s.keySelection(s.time); return }
     if (act === 'key-rot') { if (s.animName && s.sel.bone) { s.beginEdit("打帧"); s.keyBoneField(s.sel.bone, 'rotation'); s.endEdit(); s.emit('keys') } return }
     if (!s.sel.slot) return
@@ -972,6 +990,9 @@ function rowText(label, control) {
 function rowNums(label, controls) {
   return `<div class="insp-rows ${controls.length === 1 ? 'one' : ''}"><span class="insp-label">${escapeHtml(label)}</span>${controls.map((control) => `<div class="insp-value">${control}</div>`).join('')}</div>`
 }
+const linkText = createTranslator({
+  '查看最近关键帧的曲线 · {label}': ['Show nearest key on curve · {label}','最寄りのキーをカーブで表示 · {label}','Ближайший ключ на кривой · {label}','Nächsten Schlüssel in Kurve anzeigen · {label}'],
+})
 const NUM_LABELS = {
   x: '位置 X', y: '位置 Y', rotation: '旋转角度', scaleX: '缩放 X', scaleY: '缩放 Y',
   shearX: '剪切 X', shearY: '剪切 Y', length: '骨骼长度', coloralpha: '插槽透明度',

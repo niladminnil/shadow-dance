@@ -18,8 +18,32 @@ export function springResets(anim,physics) {
 export const physicsSource=String.raw`
         // The editor evaluates animated targets with physics disabled. Replaying
         // only the kinematics here also prevents recursive constraint updates.
+        sealed class SpringGroup {
+            public readonly List<int> members=new List<int>();
+            public long end=-1;
+            public void Advance(Motion m) {
+                double dt=m.springs[members[0]].body.step;
+                long last=(long)Math.Floor(m.Time/dt+(m.rig.modern ? 1e-8 : 1e-7));
+                long start=Math.Max(0,last-600);
+                if (end>last || end<start) {
+                    foreach (int index in members) m.springs[index].Reset();
+                    end=start-1;
+                }
+                // All members read the same unconstrained pose per tick.
+                for (long frame=end+1;frame<=last;frame++) {
+                    m.Kinematics(frame*dt);
+                    foreach (int index in members) {
+                        var spring=m.springs[index];
+                        if (spring.active) spring.Tick(m,index,frame);
+                    }
+                }
+                end=last;
+            }
+        }
         sealed class Spring {
             public readonly Body body;
+            public bool active;
+            public double? wind,gravity;
             public long end=-1;
             Matrix previous;
             readonly double[] position=new double[4], velocity=new double[4], prior=new double[4];
@@ -30,23 +54,15 @@ export const physicsSource=String.raw`
                 Array.Clear(velocity,0,4);
                 Array.Clear(prior,0,4);
             }
-            public void Advance(Motion m,int index) {
-                var b=body;
-                double dt=b.step;
-                long last=(long)Math.Floor(m.Time/dt+(m.rig.modern ? 1e-8 : 1e-7));
-                long start=Math.Max(0,last-600);
-                if (end>last || end<start) Reset();
-                for (long frame=Math.Max(start,end+1);frame<=last;frame++) {
-                    double t=frame*dt;
-                    m.Kinematics(t);
-                    Matrix target=m.world[b.bone];
-                    foreach (var key in m.Current.resets) {
-                        if (key.index==index && key.time>(frame-1)*dt && key.time<=t) { Reset(); break; }
-                    }
-                    if (end>=0) Step(m,target);
-                    previous=target;
-                    end=frame;
+            public void Tick(Motion m,int index,long frame) {
+                double dt=body.step;
+                Matrix target=m.world[body.bone];
+                foreach (var key in m.Current.resets) {
+                    if (key.index==index && key.time>(frame-1)*dt && key.time<=frame*dt) { Reset(); break; }
                 }
+                if (end>=0) Step(m,target);
+                previous=target;
+                end=frame;
             }
             void Step(Motion m,Matrix w) {
                 var b=body;
@@ -55,7 +71,7 @@ export const physicsSource=String.raw`
                 double inertia=Clamp(m.pose[k],0,1), strength=m.pose[k+1];
                 double decay=Math.Pow(Clamp(m.pose[k+2],0,1),60*dt);
                 double factor=dt*(b.massInverse>=0 ? b.massInverse : 1/Math.Max(.01,m.pose[k+3]));
-                double wind=m.pose[k+4],gravity=m.pose[k+5];
+                double wind=this.wind??m.pose[k+4],gravity=this.gravity??m.pose[k+5];
                 double dx=w.a*b.length,dy=w.c*b.length;
                 double x=Clamp(previous.x-w.x,-cap,cap),y=Clamp(previous.y-w.y,-cap,cap);
                 double vx=Clamp(previous.x+previous.a*b.length-(w.x+dx),-cap,cap);
@@ -119,7 +135,29 @@ export const physicsSource=String.raw`
                 }
             }
         }
+        bool inputsChanged;
+        bool Force(string name,double value,bool isWind) {
+            if (springs==null || Double.IsInfinity(value) || Double.IsNaN(value)) return false;
+            foreach (var spring in springs) if (spring.body.name==name) {
+                if (isWind) spring.wind=value; else spring.gravity=value;
+                inputsChanged=true;
+                return true;
+            }
+            return false;
+        }
+        public bool SetWind(string name,double value) { return Force(name,value,true); }
+        public bool SetGravity(string name,double value) { return Force(name,value,false); }
+        public void ClearWind() {
+            if (springs!=null) foreach (var spring in springs) spring.wind=null;
+            inputsChanged=true;
+        }
+        public void ClearGravity() {
+            if (springs!=null) foreach (var spring in springs) spring.gravity=null;
+            inputsChanged=true;
+        }
         public void ResetPhysics() {
+            inputsChanged=false;
+            if (groups!=null) foreach (var group in groups) group.end=-1;
             if (springs!=null) foreach (var spring in springs) spring.Reset();
         }
 `

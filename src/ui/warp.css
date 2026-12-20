@@ -1,0 +1,66 @@
+.sd-warp {
+  --wp-round: 9px;
+  width:min(1080px,94vw); height:min(790px,93dvh); max-width:98vw; max-height:96dvh;
+  padding:14px; gap:12px; color:var(--txt); background:var(--panel);
+  border:1px solid var(--line); border-radius:var(--wp-round); box-shadow:var(--shadow);
+  grid-template:"head head" auto "stage side" minmax(315px,1fr) "path side" auto "foot foot" auto / minmax(0,1fr) clamp(225px,26vw,275px);
+  overflow:auto; font-size:13px;
+  &[open] { display:grid }
+  &::backdrop { background:#070e1c88; backdrop-filter:blur(4px) }
+  & :is(button,select,input) {font:inherit; min-width:0; color:inherit; border-radius:var(--wp-round)}
+  & :is(button,select,input[type=number]) { min-height:32px; padding:5px 10px; border:1px solid var(--line); background:var(--input) }
+  & button:hover:enabled { color:var(--accent); border-color:var(--accent) }
+  & button:disabled { opacity:.5 }
+  & :is(.wp-head,.wp-foot,.wp-buttons,.wp-axis,.wp-path,.wp-sequence) {display:flex; align-items:center; gap:7px}
+  & .wp-head {grid-area:head}
+  & .wp-head strong {font-size:17px; margin-right:10px}
+  & .wp-target {flex:1}
+  & .wp-side {grid-area:side; padding:14px; background:var(--bg2); border:1px solid var(--line); border-radius:var(--wp-round); overflow:auto}
+  & p {margin:0; color:var(--txt-dim); line-height:1.55}
+  & .wp-pad {display:block; width:min(100%,222px); aspect-ratio:1; height:auto; margin:14px auto 6px; background:var(--input); border-radius:var(--wp-round); cursor:crosshair; touch-action:none}
+  & .wp-values {display:block; text-align:center; font:600 14px var(--mono); white-space:pre; margin:8px}
+  & .wp-axis {font:600 14px var(--mono); margin:7px 0}
+  & .wp-axis select {flex:1; font:400 13px system-ui}
+  & .wp-buttons {margin:14px 0; flex-wrap:wrap}
+  & .wp-buttons button {flex:1}
+  & .wp-stage {grid-area:stage; position:relative; overflow:hidden; background:radial-gradient(var(--line) 1px,transparent 1px) center / 16px 16px var(--stage); border-radius:var(--wp-round)}
+  & .wp-stage canvas {position:absolute; width:100%; height:100%; inset:0; touch-action:none}
+  & .wp-grid {cursor:crosshair}
+  & :is(.wp-mode,.wp-show) {position:absolute; top:9px; background:var(--panel); padding:5px 9px; border-radius:var(--wp-round)}
+  & .wp-mode {left:9px; pointer-events:none}
+  & .wp-show {right:9px; display:flex; align-items:center; gap:5px}
+  & .wp-path {grid-area:path; flex-wrap:wrap; min-width:0}
+  & .wp-time {flex:1 1 calc(100% - 195px); min-width:70px; accent-color:var(--accent)}
+  & .wp-duration {width:74px}
+  & .wp-sequence {flex:1; min-width:60px; overflow:auto; gap:3px}
+  & .wp-sequence button {font:12px var(--mono); min-width:28px; padding:4px}
+  & .wp-foot {grid-area:foot; border-top:1px solid var(--line); padding-top:10px; flex-wrap:wrap}
+  & .wp-status {flex:1; color:var(--danger); min-width:85px}
+  & .wp-save {background:var(--txt); color:var(--bg); padding-inline:25px}
+}
+:root[data-theme=atelier] .sd-warp {
+  --wp-round:0px; border:1px solid var(--txt); padding:0; gap:0;
+  grid-template:"head head" auto "side stage" minmax(315px,1fr) "side path" auto "foot foot" auto / clamp(225px,26vw,278px) minmax(0,1fr);
+  & .wp-head {background:#111; color:white; padding:10px 16px}
+  & .wp-head :is(button,select) {color:#161616}
+  & .wp-side {border:0; border-right:1px solid var(--line); padding:16px}
+  & .wp-stage {background-color:#eae8e2}
+  & :is(.wp-path,.wp-foot) {border-top:1px solid var(--line); padding:12px 16px}
+  & .wp-save {background:#111; color:white}
+}
+:root[data-theme=aurora] .sd-warp {
+  --wp-round:14px; border:1px solid #fff9; padding:18px; border-radius:24px;
+  background:linear-gradient(150deg,#fff5eeed,#ecf5ffef 92%); backdrop-filter:blur(22px);
+  & .wp-side {background:#ffffff99; border:1px solid #fff}
+  & .wp-stage {background-color:#dae5ed}
+  & .wp-save {background:#76435e; color:white}
+  & .wp-pad {box-shadow:0 6px 24px #a76d861f; background:linear-gradient(135deg,#ffe5da,#edf5ff)}
+}
+@media(max-width:760px) {
+  .sd-warp, :root[data-theme=atelier] .sd-warp {
+    grid-template:"head" auto "stage" 335px "side" auto "path" auto "foot" auto / minmax(0,1fr);
+    & .wp-head {flex-wrap:wrap}
+    & .wp-target {min-width:140px}
+    & .wp-side {overflow:visible}
+  }
+}

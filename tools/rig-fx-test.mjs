@@ -29,6 +29,15 @@ if('noise' in particlePreset('lights')){
     colorKeys:[{time:.03,color:'#0055ff'},{time:.67,color:'#77aaff'},{time:.86,color:'#ff8899'}]})
   console.log('Expanded channels: gradient, color keys, four life curves and noise')
 }
+// One asymmetric source shared by a tinted sprite, a detached original-color
+// sprite and a scrolling strip. Neither engine may change the other samplers.
+const textured=process.argv.includes('--textures')
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4b6Txn+FEyjMAE1AEazd1nj8AAAAASUVORK5CYII=','base64')
+const image=Object.assign(new Blob([png],{type:'image/png'}),{width:2,height:1})
+if(textured){
+  Object.assign(particles[0],{image:'art'})
+  Object.assign(particles[1],{image:'art',originalColor:true,trailImage:'art',uvRepeat:3.25,uvSpeed:-2.5})
+}
 const doc=normalizeDoc({skeleton:{spine:'4.2.0'},bones:[{name:'root'}],slots:[],
   skins:[{name:'default',attachments:{}}],events:{hit:{}},animations:{run:{events:[{time:.25,name:'hit'}],
     bones:{root:{translate:[{time:0,x:-220,y:0},{time:.6,x:40,y:65},{time:1,x:210,y:-40}]}}}},studio:{particles}})
@@ -39,12 +48,25 @@ const moments=[...Array.from({length:61},(_,i)=>i/60),.613,.431,.99,.25,.6]
 const frames=moments.map(t=>{
   rig.applyAnimationAtTime('run',t)
   const groups=sampleParticles(rig)
-  return particles.map(p=>{
+  return particles.flatMap(p=>{
     const g=groups.find(g=>g.emitter.name===p.name)
+    if(p.image){
+      const sprites=(g?.particles||[]).flatMap(v=>{
+        const c=Math.cos(v.angle)*v.size,s=Math.sin(v.angle)*v.size
+        const color=p.originalColor?[1,1,1,v.a]:[v.r,v.g,v.b,v.a]
+        return [[v.x,v.y,...color,.5,.5],[v.x-c*.5-s*.25,v.y-s*.5+c*.25,...color,0,0]]
+      })
+      if(!p.trailImage)return [sprites]
+      const strip=(g?.ribbon||[]).flatMap(v=>{
+        const u=v.u*p.uvRepeat+(t*p.uvSpeed)%1
+        return [[v.x-v.dx,v.y-v.dy,v.r,v.g,v.b,v.a,u,1],[v.x+v.dx,v.y+v.dy,v.r,v.g,v.b,v.a,u,0]]
+      })
+      return [strip,sprites]
+    }
     const out=(g?.particles||[]).flatMap(v=>[[v.x,v.y,v.r,v.g,v.b,v.a],
       [v.x+Math.cos(v.angle)*v.size*.5,v.y+Math.sin(v.angle)*v.size*.5,v.r,v.g,v.b,v.a]])
     for(const v of g?.ribbon||[])out.push([v.x-v.dx,v.y-v.dy,v.r,v.g,v.b,v.a],[v.x+v.dx,v.y+v.dy,v.r,v.g,v.b,v.a])
-    return out
+    return [out]
   })
 })
 function verify(rows) {
@@ -53,7 +75,7 @@ function verify(rows) {
   for(const [i,groups] of frames.entries())for(const [j,ref] of groups.entries()){
     const values=rows[i][j]
     assert.equal(values.length,ref.length,'count '+i+' layer '+j)
-    for(const [k,v] of ref.entries())for(let c=0;c<6;c++){
+    for(const [k,v] of ref.entries())for(let c=0;c<v.length;c++){
       const err=Math.abs(values[k][c]-v[c])
       assert.ok(err<.002,[i,j,k,c,err,values[k][c],v[c]].join(' '))
       max=Math.max(max,err)
@@ -62,16 +84,22 @@ function verify(rows) {
   }
   console.log('PASS',n,'motion, tint, alpha and live strip components, max delta',max)
 }
-const state={doc,animName:'run',projectName:'RuntimeFX'}
+const state={doc,animName:'run',projectName:'RuntimeFX',assets:{images:new Map([['art',{image}]])}}
 for(const [engine,fn,path] of [['unity',exportUnityRig,'Assets/Resources/ShadowDanceRig/rig.json'],['godot',exportGodotRig,'Rig/skeleton.json']]) {
   const times=[]
   let files
   for(let i=0;i<6;i++) {
     const start=performance.now()
-    const {blob}=await fn(state)
+    const {blob}=await fn(state,{encode:async img=>new Uint8Array(await img.arrayBuffer())})
     times.push(performance.now()-start)
     files=await unzip(new Uint8Array(await blob.arrayBuffer()))
   }
+  assert.ok(files['ShadowDance-LICENSE.txt']?.length>30000)
+  const payload=await fn(state,{dataOnly:true,encode:async img=>new Uint8Array(await img.arrayBuffer())})
+  const assets=await unzip(new Uint8Array(await payload.blob.arrayBuffer()))
+  assert.ok(assets[path] && assets['shadow-dance.runtime.json'])
+  assert.deepEqual(Object.keys(assets).sort(),Object.keys(files).filter(n=>n===path||n==='shadow-dance.runtime.json'||/texture_\d+\.png$|tex\d+\.bytes$/.test(n)).sort())
+  for(const [name,data] of Object.entries(assets))assert.deepEqual(data,files[name])
   const alternate=structuredClone(doc)
   alternate.studio.particles=[particlePreset('stars',{collision:true,trailImage:'custom',uvSpeed:.5,blend:'screen',layer:'slot'}),
     particlePreset('snow',{name:'Missing',bone:'no-such-bone'})]
@@ -93,8 +121,17 @@ for(const [engine,fn,path] of [['unity',exportUnityRig,'Assets/Resources/ShadowD
   console.log('reference .6s',groups.map(g=>[g.particles.length,g.ribbon?.length]))
   assert.match(warnings.join(' '),/近似/)
   assert.doesNotMatch(warnings.join(' '),/未支持字段/)
-  assert.equal(data.fx.length,3)
-  assert.equal(data.fx[2].burst.length,26*12)
+  assert.equal(data.fx.length,textured?4:3)
+  if(textured){
+    const file=engine==='unity'?'Assets/Resources/ShadowDanceRig/tex0.bytes':data.textures[0]
+    assert.equal(data.textureCount??data.textures.length,1)
+    assert.deepEqual([...files[file]],[...png])
+    assert.equal(data.fx[1].repeatU,true)
+    assert.equal(data.fx[2].historyId,2)
+    assert.equal(data.fx[2].history.length,0)
+    assert.doesNotMatch(warnings.join(' '),/uvRepeat|trailImage/)
+  }
+  assert.equal(data.fx.at(-1).burst.length,26*12)
   assert.ok(data.fx[1].ribbon && data.fx[1].history[0].values.length===61*6)
   for(const [name,bytes] of Object.entries(files)){
     await mkdir(dirname(join(temp,name)),{recursive:true})
@@ -127,10 +164,10 @@ class TestFX {
         foreach (int index in batch.indices) if (index<0 || index>=batch.vertices.Count) throw new Exception("Bad index");
         for(int i=0;i<batch.count+2*batch.segments;i++) {
           var p=batch.vertices[i<batch.count?i*stride:batch.count*stride+i-batch.count];
-          samples.Add(new double[]{p.x,p.y,p.r,p.g,p.b,p.a});
+          samples.Add(new double[]{p.x,p.y,p.r,p.g,p.b,p.a,p.u,1-p.v});
           if (i<batch.count){
             p=batch.vertices[i*stride+1];
-            samples.Add(new double[]{p.x,p.y,p.r,p.g,p.b,p.a});
+            samples.Add(new double[]{p.x,p.y,p.r,p.g,p.b,p.a,p.u,1-p.v});
           }
         }
         row.Add(samples);
@@ -144,7 +181,7 @@ class TestFX {
   execFileSync(exe,[],{cwd:temp,windowsHide:true,stdio:'inherit'})
   verify(JSON.parse(await readFile(join(temp,'csharp.json'),'utf8')))
 }else console.log('C# numerical test requires .NET Framework compiler')
-if(process.argv[2]){
+if(process.argv[2]&&!process.argv[2].startsWith('--')){
   const run=args=>execFileSync(process.argv[2],['--path',temp,...args],{encoding:'utf8',timeout:30000,windowsHide:true})
   await writeFile(join(temp,'probe.gd'),`extends SceneTree
 const Player=preload("res://Rig/player.gd")
@@ -167,11 +204,13 @@ func probe():
                 var k=i*stride if i<e.count else e.count*stride+i-e.count
                 var p=e.vertices[k]
                 var c=e.colors[k]
-                samples.append([p.x,-p.y,c.r,c.g,c.b,c.a])
+                var uv=e.uvs[k] if e.texture else Vector2.ZERO
+                samples.append([p.x,-p.y,c.r,c.g,c.b,c.a,uv.x,uv.y])
                 if i<e.count:
                     p=e.vertices[k+1]
                     c=e.colors[k+1]
-                    samples.append([p.x,-p.y,c.r,c.g,c.b,c.a])
+                    uv=e.uvs[k+1] if e.texture else Vector2.ZERO
+                    samples.append([p.x,-p.y,c.r,c.g,c.b,c.a,uv.x,uv.y])
             row.append(samples)
         rows.append(row)
     FileAccess.open("res://rows.json",FileAccess.WRITE).store_string(JSON.stringify(rows,"",true,true))

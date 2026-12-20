@@ -621,3 +621,30 @@ input[type="checkbox"] { margin: 0; vertical-align: -1px; }
   :where(button, a, input, select, textarea, [tabindex]):focus-visible { outline-color: Highlight; }
   button[aria-pressed="true"], .tabs button[aria-selected="true"], .tree-row.sel, .anim-item.sel, .asset-item.sel { border-color: Highlight; }
 }
+
+/* Compact weight controls stay within the viewport in all workspace layouts. */
+.weight-brush {
+  position:absolute; left:10px; top:10px; z-index:6; font-size:12px;
+  background:var(--bg2); color:var(--txt); border:1px solid var(--line);
+  border-radius:5px; padding:6px 9px; max-height:calc(100% - 28px); overflow:auto;
+}
+.weight-brush[open] { width:min(232px,80%); }
+.weight-brush summary { cursor:pointer; font-weight:600; }
+.weight-brush select { width:100%; margin:8px 0; }
+.weight-brush label { display:flex; align-items:center; gap:5px; margin:4px 0; overflow-wrap:anywhere; }
+.weight-brush input[type=range] { min-width:0; flex:1; }
+.weight-brush input[type=checkbox] { flex:none; }
+.weight-brush small { display:block; color:var(--txt-dim); margin-bottom:6px; }
+.weight-brush section { max-height:180px; overflow:auto; border-top:1px solid var(--line); }
+[data-theme=atelier] .weight-brush { border-radius:0; border-left:3px solid var(--txt); }
+[data-theme=aurora] .weight-brush { border-radius:14px; box-shadow:0 5px 18px #67517720; }
+
+.insp-value:has(.channel-link) { display:flex; align-items:center; }
+.insp-value .channel-link {
+  flex:none; padding:0; width:18px; min-height:24px; background:transparent;
+  color:var(--txt-dim); border:none; font-size:17px; line-height:1;
+}
+.insp-value .channel-link:hover, .insp-value .channel-link[aria-current] { color:var(--accent); background:var(--accent-soft); }
+.insp-value:has(.channel-link[aria-current]) .num { border-color:var(--accent); }
+[data-theme=aurora] .insp-value .channel-link { border-radius:50%; }
+[data-theme=atelier] .insp-value .channel-link { border-radius:0; }

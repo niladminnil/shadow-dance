@@ -27,7 +27,7 @@ function bytesToBase64(u8) {
   return btoa(s)
 }
 
-class WebGLRenderService extends RenderService {
+export class WebGLRenderService extends RenderService {
   constructor(renderer) { super(); this.renderer = renderer }
   async renderFrame(spec) {
     const { state } = spec
@@ -38,14 +38,15 @@ class WebGLRenderService extends RenderService {
     const b = state.skel.computeBounds()
     const pad = spec.padding == null ? 0.06 : spec.padding
     const zoom = Math.min(W / Math.max(1, b.w * (1 + pad * 2)), H / Math.max(1, b.h * (1 + pad * 2)))
-    const cam = { x: b.x + b.w / 2, y: b.y + b.h / 2, zoom }
+    const cam = spec.camera || { x: b.x + b.w / 2, y: b.y + b.h / 2, zoom }
     const bg = spec.background === 'transparent' || !spec.background ? [0, 0, 0, 0] : spec.background
     this.renderer.begin(cam, { w: W, h: H }, bg)
     this.renderer.drawSkeleton(state.skel, state.assets, { showImages: true, hidden: state.hiddenSlots, meshFlipV: spec.meshFlipV ?? state.meshFlipV })
     this.renderer.flush()
-    let opaquePixels
+    let opaquePixels,pixels
     if (spec.countPixels) {
-      const gl=this.renderer.gl, pixels=new Uint8Array(W*H*4)
+      const gl=this.renderer.gl
+      pixels=new Uint8Array(W*H*4)
       gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
       opaquePixels=0
       for(let i=3;i<pixels.length;i+=4) if(pixels[i]) opaquePixels++
@@ -53,7 +54,33 @@ class WebGLRenderService extends RenderService {
     const blob = await new Promise((res) => this.renderer.canvas.toBlob(res, 'image/png'))
     this.renderer.resize()
     const png = new Uint8Array(await blob.arrayBuffer())
-    return { png, opaquePixels, width: W, height: H, bbox: b, zoom, canvas: this.renderer.canvas }
+    return { png, opaquePixels, width: W, height: H, bbox: b, zoom, canvas: this.renderer.canvas, pixels, cam }
+  }
+
+  async verify(state,spec,comparison,display) {
+    const original=comparison?await this.renderFrame({...spec,state:comparison.baseline,countPixels:true}):null
+    const image=await this.renderFrame({...spec,state,countPixels:true,camera:original?.cam})
+    const frame={...spec,opaquePixels:image.opaquePixels,pixelHash:await sha256(image.png)}
+    if(original){
+      // Same camera, integer pixel region from the top left. GL stores rows bottom-up.
+      const [x,y,w,h]=comparison.region??[0,0,spec.width,spec.height]
+      let changed=0
+      for(let row=y;row<y+h;row++){
+        let i=((spec.height-1-row)*spec.width+x)*4
+        for(let col=0;col<w;col++,i+=4){
+          for(let k=i;k<i+4;k++)if(Math.abs(original.pixels[k]-image.pixels[k])>comparison.tolerance){
+            changed++;break
+          }
+        }
+      }
+      frame.changedPixels=changed
+      frame.comparisonHash=frame.pixelHash
+      // Keep SDK render(plan) and CLI render frame comparable after camera movement.
+      const canonical=await this.renderFrame({...spec,state})
+      frame.pixelHash=await sha256(canonical.png)
+    }
+    display?.(frame,image.png,original?.png)
+    return frame
   }
 }
 
@@ -84,10 +111,7 @@ export function installHeadlessApi() {
         const contentHash=await sha256(stableStringify(before))
         if (args.expectedHash!=null && args.expectedHash!==contentHash) throw conflict('stale workflow input')
         try {
-          const {candidate,report}=await runWorkflow(active,args,async(state,spec)=>{
-            const rendered=await service.renderFrame({...spec,state,countPixels:true})
-            return {...spec,opaquePixels:rendered.opaquePixels,pixelHash:await sha256(rendered.png)}
-          })
+          const {candidate,report}=await runWorkflow(active,args,(...a)=>service.verify(...a))
           const after=snapshotDoc(candidate.state)
           const response={name,dryRun,write:true,result:report,diff:diffDoc(before,after),
             contentHash,contentHashAfter:await sha256(stableStringify(after))}

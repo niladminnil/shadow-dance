@@ -1,3 +1,4 @@
+import {transitionGodot} from './unity-godot-transitions.js'
 import { solver } from './godot-rig-constraints.js'
 export const player = `extends Skeleton2D
 
@@ -72,7 +73,12 @@ func _ready() -> void:
         _stack.add_child(item)
     for f in data.get("fx",[]):
         var emitter := Effect.new()
+        if f.get("historyId",0)>0: f.history=data.fx[int(f.historyId)-1].history
         emitter.configure(f)
+        if f.get("textureId",0)>0:
+            emitter.texture=TEXTURES[int(f.textureId)-1]
+            emitter.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+            emitter.texture_repeat=CanvasItem.TEXTURE_REPEAT_ENABLED if f.get("repeatU",false) else CanvasItem.TEXTURE_REPEAT_DISABLED
         effects.append(emitter)
         add_child(emitter)
         if f.behind: move_child(emitter,_stack.get_index())
@@ -132,6 +138,7 @@ func play(label: String, looped := true, fade_seconds := 0.0) -> bool:
         _old_loop = _loop
         _fade = fade_seconds
         _spring.clear()
+        _holds.clear()
         _clip = i
         _loop = looped
         elapsed = 0
@@ -149,6 +156,7 @@ func seek(seconds: float) -> bool:
     _revision += 1
     _previous = -1
     _spring.clear()
+    _holds.clear()
     elapsed = clampf(seconds, 0, current.duration)
     _age = elapsed
     playing = current.duration > 0 and (elapsed < current.duration or _loop)
@@ -204,7 +212,9 @@ func advance(dt: float) -> void:
     else:
         _pose()
     if auto_transitions and _previous < 0:
-        _transition()
+        _transition(dt)
+    elif not auto_transitions:
+        _holds.clear()
 
 # Subtract the animated driver's contribution before adding its live value.
 # Live constraints run after local edits and before skinning.
@@ -261,22 +271,7 @@ func _test(value: float, op: String, target: float) -> bool:
         "!=": return absf(value-target) >= 0.000001
     return false
 
-func _transition() -> void:
-    for edge in data.transitions:
-        if edge.from != current.name or edge.to == current.name or _age < edge.get("exit",0):
-            continue
-        var label: String = edge.get("input","")
-        if not label.is_empty():
-            var value = _inputs.get(label)
-            if value == null:
-                for index in data.inputs.size():
-                    if data.inputs[index].name == label:
-                        value = _value(data.skins[skin_index].animations[_clip],elapsed,index)
-                        break
-            if value == null or not _test(value,edge.op,edge.threshold):
-                continue
-        if play(edge.to, true, edge.get("fade",0)):
-            return
+${transitionGodot}
 
 # Interpolate each affine axis separately so shear and nonuniform scale survive.
 static func _matrix(v: Array) -> Transform2D:

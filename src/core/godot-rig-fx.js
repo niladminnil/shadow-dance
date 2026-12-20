@@ -3,6 +3,7 @@
 export const effects=String.raw`extends MeshInstance2D
 
 var source: Dictionary
+var uvs := PackedVector2Array()
 var vertices := PackedVector2Array()
 var colors := PackedColorArray()
 var indices := PackedInt32Array()
@@ -65,7 +66,8 @@ func _drift(phase: float, age: float) -> float:
     var w: float = source.omega
     return source.noise*(sin(phase)+w*age*cos(phase)-sin(phase+w*age))/(w*w)
 
-func _vertex(p: Vector2, color: Color) -> void:
+func _vertex(p: Vector2, color: Color, uv := Vector2(.5,.5)) -> void:
+    if texture: uvs.append(uv)
     vertices.append(Vector2(p.x,-p.y))
     colors.append(color)
 
@@ -101,12 +103,13 @@ func _spawn(data: Array, i: int) -> void:
     angle += _travel(f.lifeSpin,age,data[i+1],0)*data[i+10]
     var base := vertices.size()
     var tint := _tint(t,alpha)
+    if f.get("original",false): tint=Color(1,1,1,alpha)
     _vertex(center,tint)
     if f.soft: tint.a = 0
     var n: int = f.outline.size()>>1
     for j in n:
         var pos := Vector2(f.outline[j*2],f.outline[j*2+1])
-        _vertex(center+pos.rotated(angle)*radius,tint)
+        _vertex(center+pos.rotated(angle)*radius,tint,Vector2(1 if j==1 or j==2 else 0,0 if j<2 else 1))
         _tri(base,base+1+j,base+1+(j+1)%n)
     count += 1
 
@@ -120,6 +123,7 @@ func _strip() -> void:
         times.append(tick/60.0)
     times.append(start)
     var path := PackedVector2Array()
+    var us := PackedFloat64Array()
     var widths := PackedFloat32Array()
     var tints := PackedColorArray()
     var anchor := Vector2(f.originX,f.originY)
@@ -131,6 +135,7 @@ func _strip() -> void:
         var t: float = (_time-moment)/f.duration
         var half := value(f.width,moment)*.5*maxf(0,1-t*f.taper)
         path.append(p)
+        us.append(t*f.get("uvRepeat",1)+fmod(_time*f.get("uvSpeed",0),1))
         widths.append(half)
         maximum=maxf(maximum,half)
         tints.append(_tint(t,_alpha*f.trailOpacity*(1-t*t)))
@@ -143,8 +148,8 @@ func _strip() -> void:
             var next := Vector2(-v.y,v.x).normalized()
             normal = -next if normal.dot(next)<0 else next
         var j := vertices.size()
-        _vertex(path[i]-normal*widths[i],tints[i])
-        _vertex(path[i]+normal*widths[i],tints[i])
+        _vertex(path[i]-normal*widths[i],tints[i],Vector2(us[i],1))
+        _vertex(path[i]+normal*widths[i],tints[i],Vector2(us[i],0))
         if i:
             _tri(j-2,j-1,j)
             _tri(j,j-1,j+1)
@@ -155,6 +160,7 @@ func sample(clip: String, skin: int, t: float, world: Array[Transform2D], budget
     var buffer := mesh as ArrayMesh
     buffer.clear_surfaces()
     vertices.clear()
+    uvs.clear()
     colors.clear()
     indices.clear()
     count=0
@@ -188,6 +194,7 @@ func sample(clip: String, skin: int, t: float, world: Array[Transform2D], budget
         arrays.resize(Mesh.ARRAY_MAX)
         arrays[Mesh.ARRAY_VERTEX]=vertices
         arrays[Mesh.ARRAY_COLOR]=colors
+        if texture: arrays[Mesh.ARRAY_TEX_UV]=uvs
         arrays[Mesh.ARRAY_INDEX]=indices
         buffer.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
         visible=true

@@ -39,7 +39,7 @@ export function pickWeightIsland(triangles, points, p) {
 
 // Changing the length of the influence list would shift offsets in FFD keys.
 // Also refuse shared geometry, including a parent edited through its own slot.
-function sharedOrAnimated(doc, skinName, slot, name) {
+export function sharedOrAnimated(doc, skinName, slot, name) {
   for (const anim of Object.values(doc.animations || {})) {
     if (anim.deform?.[skinName]?.[slot]?.[name]?.length ||
         anim.attachments?.[skinName]?.[slot]?.[name]?.deform?.length) return true

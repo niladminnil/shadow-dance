@@ -1,4 +1,4 @@
-Shadow Dance 0.8.4 · Windows portable editor
+Shadow Dance 0.8.5 · Windows portable editor
 ===========================================
 
 Shadow Dance.exe 使用内置 Node.js 运行本地编辑服务，在 Edge WebView2 窗口中显示。请将三个 WebView2 DLL 与 Shadow Dance.exe 保留在同一目录。需要 Windows 10 或 11 x64 和 Microsoft Edge WebView2 Runtime。

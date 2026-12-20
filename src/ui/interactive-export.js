@@ -1,8 +1,9 @@
 // Export only the runtime modules. The native document is inert JSON, never source code.
+import {runtimeNotice,gpl} from '../core/runtime-license.js'
 import { saveProject } from '../editor/io.js'
 
 const modules = [
-  'core/math.js', 'core/motion.js', 'core/spine.js', 'core/spine-write.js', 'core/spine43.js',
+  'core/math.js', 'core/studio-rules.js', 'core/warp.js', 'core/motion.js', 'core/spine.js', 'core/spine-write.js', 'core/spine43.js',
   'core/atlas.js', 'core/assets.js', 'core/skeleton.js', 'core/controller.js',
   'core/particles.js', 'render/particle-sprites.js', 'render/renderer.js',
 ]
@@ -38,10 +39,10 @@ async function startPlayer() {
   }
   try {
     const [
-      { MotionController }, { Skeleton, sampleMulti }, { inputValues },
+      { MotionController }, { Skeleton, sampleMulti }, { inputValues }, { describeGuard },
       { Renderer }, { Assets }, { normalizeDoc },
     ] = await Promise.all([
-      import('shadow/core/controller.js'), import('shadow/core/skeleton.js'), import('shadow/core/motion.js'),
+      import('shadow/core/controller.js'), import('shadow/core/skeleton.js'), import('shadow/core/motion.js'), import('shadow/core/studio-rules.js'),
       import('shadow/render/renderer.js'), import('shadow/core/assets.js'), import('shadow/core/spine.js'),
     ])
     const project = JSON.parse(el('project').textContent)
@@ -98,7 +99,7 @@ async function startPlayer() {
     })
     const links = transitions.map(edge => {
       const li = document.createElement('li')
-      const condition = edge.input ? edge.input + ' ' + edge.op + ' ' + edge.threshold : '自动'
+      const condition = edge.input || edge.conditions?.length || edge.hold ? describeGuard(edge) : '自动'
       const small = document.createElement('small')
       small.textContent = condition + ' · 停留 ' + (edge.exit || 0) + ' s · 渐变 ' + (edge.fade || 0) + ' s'
       li.append(edge.from + ' → ' + edge.to, small)
@@ -219,6 +220,7 @@ export async function exportInteractive(state) {
 <title>影舞 · 互动播放</title>
 <style nonce="${nonce}">
 *{box-sizing:border-box}
+details pre{white-space:pre-wrap;overflow-wrap:anywhere}
 [hidden]{display:none!important}
 :root{color-scheme:dark;--paper:#e6edf5;--muted:#99a9bb;--line:#2f3a49;--mint:#8be4cb}
 body{margin:0;background:#10161e;color:var(--paper);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
@@ -281,6 +283,7 @@ small{display:block;color:var(--muted);margin-top:4px}
     <div class="heading"><h2>状态转换</h2><label><input type="checkbox" id="auto" checked> 自动转换</label></div>
     <ol id="edges"></ol>
   </section>
+  <details><summary>Shadow Dance Runtime · GPL-3.0-only</summary><pre>${(runtimeNotice+'\n'+gpl).replaceAll('&','&amp;').replaceAll('<','&lt;')}</pre></details>
 </aside>
 </main>
 <script type="application/json" id="project">${escaped}</script>

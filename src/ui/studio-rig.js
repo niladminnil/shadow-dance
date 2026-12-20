@@ -1,4 +1,6 @@
 import { el,row,field,read,button,table,slider,values,nameOf,setItem,moveItem } from './studio-form.js'
+import { guardEditor, stateGraph } from './state-rules.js'
+import { describeGuard } from '../core/studio-rules.js'
 import { retargetStudio,setValueKey } from '../core/controller.js'
 import { sampleMulti } from '../core/skeleton.js'
 
@@ -89,15 +91,28 @@ export function transitions(ctx) {
   r=row(p)
   fields.exit=field(r,'最短停留 / s',old?.exit ?? 0,{min:0})
   fields.fade=field(r,'渐变 / s',old?.fade ?? .2,{min:0})
+  const extra=guardEditor(p,old,inputs)
   button(row(p),'保存转换',()=>{
-    const e=values(fields)
+    const e={...values(fields),...extra()}
     if (!e.from || !e.to || e.from===e.to) throw new Error('请选择两个不同动作')
     change('状态转换',d=>setItem(d.transitions ||= [],edit.edge,e))
   },'sd-primary')
-  table(p,'转换优先级',edges,e=>e.from+' → '+e.to+'  ·  '+(e.input?e.input+e.op+e.threshold:e.exit+' s')+'  /  '+e.fade+' s',
+  const update=stateGraph(ctx,edges,fields)
+  table(p,'转换优先级',edges,(e,i)=>(i+1)+' · '+e.from+' → '+e.to+'  ·  '+describeGuard(e)+'  ·  '+(e.exit||0)+' / '+(e.fade||0)+' s',
     (_,i)=>change('移除转换',()=>edges.splice(i,1)),(_,i)=>ctx.refresh({edge:i}),(i,d)=>change('调整优先级',()=>moveItem(edges,i,d)))
-  const links=edges.map(e=>el(p,'div',e.from+'  ──  '+(e.input?e.input+' '+e.op+' '+e.threshold:'⏱ '+e.exit+' s')+'  ──▶  '+e.to,'sd-link'))
-  ctx.onFrame=()=>links.forEach((n,i)=>n.classList.toggle('on',edges[i].from===controller.name))
+  const links=edges.map(e=>{
+    const item=el(p,'div',e.from+'  ──  '+describeGuard(e)+'  ──▶  '+e.to,'sd-link')
+    const progress=e.hold?el(item,'progress'):null
+    if(progress){progress.max=e.hold;progress.value=0}
+    return {item,progress}
+  })
+  ctx.onFrame=()=>{
+    update()
+    links.forEach(({item,progress},i)=>{
+      item.classList.toggle('on',edges[i].from===controller.name)
+      if(progress)progress.value=controller.held.get(edges[i])||0
+    })
+  }
   for (const input of inputs) slider(tools,input.name,input.min,input.max,input.value,v=>controller.set(input.name,v))
   ctx.cleanup=controller.listen(ctx.canvas)
   ctx.play=true

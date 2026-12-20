@@ -3,10 +3,7 @@ import { clamp } from './math.js'
 import { inputValues } from './motion.js'
 import { sampleMulti } from './skeleton.js'
 
-const tests = new Map([
-  ['>=',(x,y)=>x>=y], ['>',(x,y)=>x>y], ['<=',(x,y)=>x<=y],
-  ['<',(x,y)=>x<y], ['=',(x,y)=>Math.abs(x-y)<1e-6], ['!=',(x,y)=>Math.abs(x-y)>=1e-6],
-])
+import { matchesGuard } from './studio-rules.js'
 
 export class MotionController {
   constructor(skeleton, initial) {
@@ -18,6 +15,7 @@ export class MotionController {
     this.name = Object.hasOwn(this.skel.animations,name) ? name : Object.keys(this.skel.animations)[0] || null
     this.elapsed = 0
     this.previous = null
+    this.held = new Map()
     this.skel.inputOverrides = this.inputs
     this.pose()
   }
@@ -63,10 +61,19 @@ export class MotionController {
     const values = inputValues(skel,skel.animations[this.name],this.localTime(this.name,this.elapsed),sampleMulti)
     if (this.previous && this.elapsed >= this.previous.fade) this.previous = null
     if (!this.previous) {
-      for (const edge of skel.doc.studio?.transitions || []) {
-        if (edge.from !== this.name || edge.to===this.name || !Object.hasOwn(skel.animations,edge.to)) continue
+      const transitions=skel.doc.studio?.transitions || []
+      if (!transitions.length) this.held.clear()
+      for (const edge of transitions) {
+        if (!edge || edge.from !== this.name || edge.to===this.name || !Object.hasOwn(skel.animations,edge.to)) continue
+        if (!matchesGuard(edge,values)) { this.held.delete(edge); continue }
+        // Holding a condition and waiting for the minimum exit time run concurrently.
+        if (edge.hold>0) {
+          const held=Math.min(edge.hold,(this.held.get(edge)||0)+dt)
+          this.held.set(edge,held)
+          if (held+1e-9<edge.hold) continue
+        }
         if (this.elapsed < (edge.exit || 0)) continue
-        if (edge.input && (!Object.hasOwn(values,edge.input) || !tests.get(edge.op)?.(values[edge.input],edge.threshold))) continue
+        this.held.clear()
         if (edge.fade > 0) this.previous = {name:this.name,elapsed:this.elapsed,fade:edge.fade}
         this.name = edge.to
         this.elapsed = 0
@@ -128,12 +135,34 @@ export function retargetStudio(doc,kind,oldName,newName) {
     if (data?.drivers) data.drivers=replace(data.drivers,['clip'])
     if (data?.transitions) data.transitions=replace(data.transitions,['from','to'])
     for (const shot of data?.shots || []) {
-      for (const n of shot.nodes) if (!n.source && n.clip===oldName) n.clip=newName || ''
+      for (const n of shot.nodes) if (!n.source) {
+        if(n.clip===oldName)n.clip=newName || ''
+        if(n.segments)n.segments=replace(n.segments,['clip'])
+      }
+    }
+  }
+  if (kind==='slot') {
+    if (Array.isArray(data?.warps)) data.warps=replace(data.warps,['slot'])
+    for (const a of Object.values(doc.animations)) {
+      const target=a.__editor?.warpBaked
+      if (target?.slot===oldName) {
+        if (newName) target.slot=newName
+        else delete a.__editor.warpBaked
+      }
     }
   }
   if (kind==='input') {
+    if (Array.isArray(data?.warps)) data.warps=replace(data.warps,['xInput','yInput'])
     if (data?.drivers) data.drivers=replace(data.drivers,['input'])
-    if (data?.transitions) data.transitions=replace(data.transitions,['input'])
+    if (data?.transitions) data.transitions=replace(data.transitions,['input']).filter(edge=>{
+      if (!Array.isArray(edge.conditions))return true
+      // Removing one input must never silently weaken an AND/OR guard.
+      return replace(edge.conditions,['input']).length===edge.conditions.length
+    })
+    for (const p of data?.particles || []) if (Array.isArray(p.rules)) {
+      p.rules=replace(p.rules,['input'])
+      if (!p.rules.length) delete p.rules
+    }
     for (const a of Object.values(doc.animations)) if (Object.hasOwn(a.studioInputs || {},oldName)) {
       if (newName) a.studioInputs[newName] = a.studioInputs[oldName]
       delete a.studioInputs[oldName]

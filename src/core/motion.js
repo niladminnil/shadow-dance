@@ -1,6 +1,7 @@
 // Native controls operate on kinematic poses. Corrective clips never evaluate other
 // controls or physics, so reciprocal driver references cannot recurse.
 import { clamp, normalizeAngle } from './math.js'
+import { applyWarps } from './warp.js'
 
 const numeric = (value, fallback) => Number.isFinite(value) ? value : fallback
 const bounded = (value, min, max, fallback) => clamp(numeric(value, fallback), min, max)
@@ -17,8 +18,11 @@ export function inputValues(skel, anim, time, sample) {
 
 export function applyControls(skel, anim, time, sample) {
   const studio = skel.doc.studio
-  if (!studio?.drivers?.length) return
+  const warp = Array.isArray(studio?.warps) && studio.warps.length
+  if (!studio?.drivers?.length && !warp) return
   const values = inputValues(skel, anim, time, sample)
+  if (warp) applyWarps(skel, anim, values)
+  if (!studio.drivers?.length) return
   const bones = new Map(skel.bones.map(b => [b.name, b.pose.rotation]))
   for (const binding of studio.drivers) {
     const {source, field, target, from, to, input, clip} = binding

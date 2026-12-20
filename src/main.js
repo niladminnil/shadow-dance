@@ -23,6 +23,7 @@ import { installBoneDisplay } from './ui/bone-display.js'
 import { initializeTheme, installThemePicker, themeMessages } from './ui/themes.js'
 import { deskMessages } from './i18n/desks.js'
 import { showRoleRig } from './ui/role-rig.js'
+import { warpText } from './ui/warp-labels.js'
 import { installDesks } from './ui/production-desks.js'
 import { installWorkspace } from './ui/workspace.js'
 import { installTimelineChrome } from './ui/timeline-chrome.js'
@@ -40,7 +41,7 @@ import { localizeFormat, localizedFormatError } from './i18n/formats.js'
 const t = createTranslator({ ...deskMessages, ...workspaceMessages, ...canvasWorkflowMessages, ...timelineWorkflowMessages, ...skinComposeMessages, ...studioMessages, ...themeMessages })
 await initializeTheme(desktopPreferences)
 translateStatic(document, t)
-const appVersion = '0.8.4'
+const appVersion = '0.8.5'
 document.querySelector('.brand-ver').textContent = 'v' + appVersion
 
 const templates = [
@@ -607,6 +608,7 @@ const MENUS = {
   anim: () => [
     { label:t('图层自动绑骨…'), action:showLayerRig },
     { label:t('部位与轮廓绑骨…'), action:app.showRoleRig },
+    { label:warpText('二维变形器…'), action:()=>import('./ui/warp.js').then(m=>m.openWarp(state)).catch(e=>toast(e.message,'err')) },
     { sep:true },
     { label: t('新建动画'), action: () => { state.addAnimation(); panels.renderAll(); updateAnimSelect() } },
     { label: t('复制当前动画'), action: () => { if (state.animName) { state.duplicateAnimation(state.animName); panels.renderAll(); updateAnimSelect() } } },

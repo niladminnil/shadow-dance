@@ -23,6 +23,21 @@ export function runtimeContract(doc,engine='web',mode='live',warnings=[]) {
     skins:doc.skins?.length ? doc.skins.map(s=>s.name) : ['default'],constraints,
     clips:Object.keys(doc.animations||{}).map(name=>runtimeClip(doc,name)),warnings:[...warnings]}
 }
+// Whitelist data assets so a newly added runtime file cannot silently enter a
+// data-only export. Keep the contract as the interchange manifest.
+export function nativePayload(files,dataOnly) {
+  if(!dataOnly)return files
+  return files.filter(({name})=>name==='shadow-dance.runtime.json'||
+    /^Rig\/(skeleton\.json|texture_\d+\.png)$/.test(name)||
+    /^Assets\/Resources\/ShadowDanceRig\/(rig\.json|tex\d+\.bytes)$/.test(name))
+}
+
+export function nativeLimitations(doc,warnings) {
+  for(const w of doc.studio?.warps||[])warnings.add('XY · '+w.slot+' / '+w.attachment+' · 动态参数请使用 HTML，交给游戏前请先烘焙 FFD。')
+  for(const p of doc.studio?.particles||[])if(p.enabled!==false&&p.rules?.length)
+    warnings.add('粒子「'+p.name+'」的编程规则仅在影舞与 HTML 实时执行。原生游戏包保留基础粒子，完整效果请导出烘焙帧。')
+}
+
 export function contractFile(...args) {
   return {name:'shadow-dance.runtime.json',data:JSON.stringify(runtimeContract(...args))}
 }

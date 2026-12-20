@@ -85,6 +85,22 @@ try{
   await save.click()
   assert.equal(await page.evaluate(()=>OSSA.state.doc.animations.Transfer.bones['near-upper-arm'].rotate.length),21)
   const transferred=await snapshot()
+  await mode.selectOption('transfer')
+  const contactRig={skeleton:{spine:'3.8.75',height:100},bones:[{name:'root'},
+    {name:'leftFoot',parent:'root',length:10,y:-50}],animations:{stance:{bones:{
+      root:{translate:[{x:0},{time:1,x:10}]},leftFoot:{translate:[{x:0},{time:1,x:-10}]}}}}}
+  await upload({name:'contact.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(contactRig))})
+  await studio.getByLabel('接地防滑').check()
+  await studio.getByLabel('父链世界方向修正').check()
+  assert.equal(await studio.getByLabel('目标支撑脚 1').inputValue(),'near-foot')
+  await button('更新预览').click()
+  assert.match(await studio.locator('.sd-tools').textContent(),/接地采样数 31\/31.*脚滑 RMS .* → 0.000/)
+  assert.equal(await snapshot(),transferred)
+  await name.fill('Foot lock')
+  await save.click()
+  assert.equal(await page.evaluate(()=>OSSA.state.doc.animations['Foot lock'].bones.root.translate.length),31)
+  await button('撤销').click()
+  assert.equal(await snapshot(),transferred)
   await mode.selectOption('reduce')
   await studio.getByLabel('源动作').selectOption('Transfer')
   await studio.getByLabel('目标骨骼').selectOption('near-upper-arm')

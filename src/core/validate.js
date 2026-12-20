@@ -1,4 +1,7 @@
 // 共享校验器，接收已规范化的影舞文档。无需浏览器，也不会改动输入。
+import {segmentIssue} from './segments.js'
+import { validGuard, validFxRules } from './studio-rules.js'
+import { validWarp } from './warp.js'
 import { normName } from './assets.js'
 import { blends, effects } from './composition.js'
 import { validTrack } from './mixer.js'
@@ -207,10 +210,20 @@ export function validateDoc(doc, { assets, version } = {}) {
 function checkStudio(doc, { assets, bones, names, error, warn }) {
   const studio = doc.studio ?? {}
   if (typeof studio !== 'object' || Array.isArray(studio)) return error('INVALID_STUDIO', {})
-  for (const key of ['inputs', 'drivers', 'transitions', 'cast', 'shots','particles','poses']) {
+  for (const key of ['inputs', 'drivers', 'transitions', 'cast', 'shots','particles','poses','warps']) {
     if (studio[key] != null && !Array.isArray(studio[key])) error('STUDIO_LIST_INVALID', { key })
   }
   const inputs = names(studio.inputs, 'studio.inputs')
+  const warpTargets=new Set()
+  for (const [index,m] of list(studio.warps).entries()) {
+    if (!validWarp(m)) { error('WARP_INVALID',{index});continue }
+    const target=JSON.stringify([m.skin,m.slot,m.attachment])
+    if (warpTargets.has(target)) error('WARP_DUPLICATE',{index})
+    warpTargets.add(target)
+    if (!inputs.has(m.xInput) || !inputs.has(m.yInput)) error('WARP_INPUT_MISSING',{index})
+    const mesh=list(doc.skins).find(s=>s?.name===m.skin)?.attachments?.[m.slot]?.[m.attachment]
+    if (mesh?.type!=='mesh') error('WARP_MESH_MISSING',{index})
+  }
   const hasClip = name => !!name && Object.hasOwn(doc.animations || {}, name)
   for(const [name,pose] of names(studio.poses,'studio.poses')){
     if(!list(pose.bones).length)error('EMPTY_POSE',{name})
@@ -229,6 +242,11 @@ function checkStudio(doc, { assets, bones, names, error, warn }) {
     if(p.shape&&!particleShapes.includes(p.shape)||p.end&&p.end<=p.start) error('PARTICLE_INVALID',{name})
     for(const [key,[lo,hi]] of Object.entries(particleRanges)){
       if(p[key]!=null&&(!Number.isFinite(p[key])||p[key]<lo||p[key]>hi))error('PARTICLE_RANGE',{name,key})
+    }
+    if (p.rules!=null) {
+      if (!validFxRules(p.rules)) error('PARTICLE_RULE_INVALID',{name})
+      else for (const rule of p.rules) if (rule.source==='input' && !inputs.has(rule.input))
+        error('PARTICLE_RULE_INPUT_MISSING',{name,input:rule.input})
     }
     if(p.originalColor!=null&&typeof p.originalColor!=='boolean')error('PARTICLE_INVALID',{name})
     if(p.trailImage!=null&&typeof p.trailImage!=='string'||p.blend!=null&&!particleBlends.includes(p.blend)||
@@ -292,11 +310,14 @@ function checkStudio(doc, { assets, bones, names, error, warn }) {
     if (input && (!['>=', '>', '<=', '<', '=', '!='].includes(edge.op) || !finite(edge.threshold))) {
       error('TRANSITION_CONDITION_INVALID', { transition })
     }
-    const key = JSON.stringify(input ? [from, input, edge.op, edge.threshold] : [from])
+    if (!validGuard(edge)) error('TRANSITION_CONDITION_INVALID',{transition})
+    else for (const c of edge.conditions||[]) if (!inputs.has(c.input))
+      error('TRANSITION_INPUT_MISSING',{transition,input:c.input})
+    const key = JSON.stringify([from,input||'',edge.op,edge.threshold,edge.match,edge.conditions,edge.hold])
     const prior = conditions.get(key)
     if (prior?.exit <= exit || immediate.has(from)) warn('TRANSITION_SHADOWED', { transition, from })
     if (!prior || exit < prior.exit) conditions.set(key, { exit })
-    if (!input && exit === 0 && !immediate.has(from)) immediate.set(from, { to, fade })
+    if (!input && !edge.conditions?.length && !edge.hold && exit === 0 && !immediate.has(from)) immediate.set(from, { to, fade })
   }
   const visited = new Set()
   for (const start of immediate.keys()) {
@@ -347,6 +368,10 @@ function checkStudio(doc, { assets, bones, names, error, warn }) {
         const model = n.source ? cast.get(n.source) : doc
         if (!model) error('SHOT_ACTOR_MISSING', { ...ref, source: n.source })
         else {
+          if(n.segments!=null){
+            const problem=segmentIssue(n.segments,s.duration,model)
+            if(problem)error(problem.code,{...ref,...problem})
+          }
           if (n.clip && !Object.hasOwn(model.animations || {}, n.clip)) error('SHOT_CLIP_MISSING', { ...ref, clip: n.clip })
           if (n.skin && !list(model.skins).some(skin => skin?.name === n.skin)) error('SHOT_SKIN_MISSING', { ...ref, skin: n.skin })
         }

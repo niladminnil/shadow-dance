@@ -1,5 +1,7 @@
+import {licenseFiles} from './runtime-license.js'
+import {transitionPlan} from './unity-godot-transitions.js'
 import {nativeEffects} from './unity-godot-fx.js'
-import {contractFile,runtimeClip} from './runtime-contract.js'
+import {nativePayload,nativeLimitations,contractFile,runtimeClip} from './runtime-contract.js'
 // Godot 4 skeletal interchange. Export solved *local transforms* and reusable
 // attachment data. Texture count is independent of clip duration and pose rate.
 import { Skeleton, regionCorners, sampleMulti } from './skeleton.js'
@@ -153,10 +155,12 @@ function geometry(sk, att, slot, assets, textures, flipV) {
 }
 
 async function encodePng(image) {
-  const canvas = document.createElement('canvas')
-  canvas.width = image.naturalWidth || image.width
-  canvas.height = image.naturalHeight || image.height
-  canvas.getContext('2d').drawImage(image,0,0)
+  const canvas=typeof image.toBlob==='function'?image:document.createElement('canvas')
+  if (canvas!==image) {
+    canvas.width=image.naturalWidth||image.width
+    canvas.height=image.naturalHeight||image.height
+    canvas.getContext('2d').drawImage(image,0,0)
+  }
   const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/png'))
   if (!blob) throw new Error('原始纹理编码失败')
   return new Uint8Array(await blob.arrayBuffer())
@@ -189,13 +193,13 @@ export async function exportGodotRig(state, opts = {}) {
     hidden:[...(state.hiddenSlots || [])], initial_skin:initialSkin,
     initial:clips.some(c=>c.name===state.animName) ? state.animName : clips[0].name,
     clips, skins, tracks:tracks.list, attachments:attachments.list,
-    inputs:sk.doc.studio?.inputs || [], transitions:sk.doc.studio?.transitions || [] }
-  data.constraints = godotConstraints(sk)
+    inputs:sk.doc.studio?.inputs || [], transitions:transitionPlan(sk.doc,flags) }
+  data.constraints = godotConstraints(sk,skins.map(s=>s.layers))
   const live=data.constraints.mode==='live'
   const bodies=(doc.physics||[]).slice().sort((a,b)=>(a.order||0)-(b.order||0))
   if (live) {
-    data.version=2
-    flags.add('实时求解 '+data.constraints.ik.length+' 条 IK、'+data.constraints.follows.length+' 条变换及 '+bodies.length+' 个弹簧。')
+    data.version=sk.sliders.length||sk.paths.length||bodies.some(c=>c.skin)?3:2
+    flags.add('实时求解 '+data.constraints.ik.length+' 条 IK、'+data.constraints.follows.length+' 条变换、'+sk.paths.length+' 条路径、'+sk.sliders.length+' 条骨骼滑块及 '+bodies.length+' 个弹簧。')
   } else if (data.constraints.reason) flags.add('保留整组约束采样，原因是'+data.constraints.reason+'。')
   if (data.slots.some(s=>s.bone<0)) throw new Error('存在未绑定到骨骼的插槽')
   for (const d of sk.doc.studio?.drivers || []) {
@@ -270,16 +274,26 @@ export async function exportGodotRig(state, opts = {}) {
         record.controls=controls.map(store)
         record.resets=bodies.map(b=>[...(animation.physics?.['']?.reset||[]),...(animation.physics?.[b.name]?.reset||[])]
           .map(k=>k.time||0).sort((a,b)=>a-b))
+        // Importing JSON can shift a decimal step by a few ULPs. Resolve
+        // exact reset boundaries here using the editor's original clock.
+        if (record.resets.some(keys=>keys.length)) record.resetTicks=record.resets.map((keys,index)=>{
+          const dt=data.constraints.springs[index].step
+          return keys.map(t=>{
+            const tick=Math.floor(t/dt)
+            return tick*dt<t?tick+1:tick
+          })
+        })
       }
       skin.animations.push(record)
     }
   }
-  data.fx = nativeEffects(doc,skins.map(s=>s.layers),clips,flags)
+  data.fx = nativeEffects(doc,skins.map(s=>s.layers),clips,flags,state.assets,textures)
+  nativeLimitations(doc,flags)
   data.notes = [...flags]
   data.textures = [...textures.values()].map(i=>'Rig/texture_'+i+'.png')
   data.bounds = [left,top,Math.max(1,right-left),Math.max(1,bottom-top)].map(rounded)
   const files = godotRigFiles(data,references)
-  files.push(contractFile(sk.doc,'godot',data.constraints.mode,flags))
+  files.push(...licenseFiles(),contractFile(sk.doc,'godot',data.constraints.mode,flags))
   for (const [image,id] of textures) {
     const bytes = await (opts.encode || encodePng)(image)
     files.push({name:data.textures[id],data:bytes})
@@ -287,5 +301,5 @@ export async function exportGodotRig(state, opts = {}) {
   if (files.length>65534 || files.reduce((size,f)=>size+f.data.length,0) > 0x7f000000) throw new Error('实时骨骼资源超出 ZIP 容量')
   const title = String(state.projectName || 'ShadowDance').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_')
   opts.onProgress?.(1)
-  return {blob:new Blob([zip(files)],{type:'application/zip'}),name:title+'-Godot4-实时骨骼.zip'}
+  return {blob:new Blob([zip(nativePayload(files,opts.dataOnly))],{type:'application/zip'}),warnings:[...flags],name:title+'-Godot4-实时骨骼.zip'}
 }

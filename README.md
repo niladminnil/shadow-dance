@@ -2,9 +2,31 @@
 
 **简体中文** · [English](docs/readme/en.md) · [日本語](docs/readme/ja.md) · [Русский](docs/readme/ru.md) · [Deutsch](docs/readme/de.md)
 
-影舞是一款免费开源的 2D 骨骼动画编辑器。导入分层素材，在画布上绑骨、改画切片、制作动作和粒子，再把同一份工程交给网页、游戏或视频。支持本地运行，也可以通过 Python、CLI 和 MCP 编排制作流程。
+影舞是免费开源的 **2D 骨骼动画编辑器**。从分层 PSD 开始，给角色绑骨、画权重、做表情和动作。你可以直接在切片上改画，为动作添加粒子与音效，再把同一份工程做成互动网页、游戏角色或短片。
 
-**[下载 Windows x64 便携版](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Windows-x64.zip)** · [示例工程与 12 张粒子原稿](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/Shadow-Dance-v0.8.4-Examples.zip) · [校验文件](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.4/SHA256SUMS.txt) · [发布说明](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.4) · [制作与验收指南](docs/rd/RELEASE-084.md)
+**[在线玩《雪夜邮局》](https://niladminnil.github.io/shadow-dance/)**　·　**[下载 v0.8.5 Windows x64](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Shadow-Dance-v0.8.5-Windows-x64.zip)**　·　[新版说明](https://github.com/niladminnil/shadow-dance/releases/tag/v0.8.5)　·　[文件校验](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/SHA256SUMS.txt)
+
+[![点图体验雪夜邮局。纸盒信使在雪中挥手，手套上留下一串星光](docs/images/snowpost-085.png)](https://niladminnil.github.io/shadow-dance/)
+
+**试一试**　移动鼠标或手指，信使会看向你，围巾也会随风弯曲。在画面上半部按住，他会挥手。松开，再按住下半部，他就会向前走，留下蓝白色的脚印。
+
+[下载可编辑工程](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Snowpost-085.ossa.json)　·　[下载离线 HTML](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Snowpost-085.html)　·　[完整示例和粒子原稿](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Shadow-Dance-v0.8.5-Examples.zip)　·　[示例制作说明](docs/rd/DEMO-085.md)
+
+## v0.8.5 有什么新变化
+
+| 想做的事 | 从这里开始 |
+| --- | --- |
+| 让表情和围巾跟着鼠标动 | 打开示例工程，选中 `face` 或 `ribbon` 插槽，进入[动画 → 二维变形器](docs/rd/WARP-085.md)。编辑两条参数轴上的九个关键形，拖动 4 × 4 格点，也可以把当前附件的形变烘焙成 FFD。 |
+| 给不同网格一起刷权重 | 按 **G** 展开联合笔刷，选定网格，加权、平滑或锁点。一笔可以整体撤销。动画模式下点击属性旁的 **∿**，直接找到对应曲线和关键帧。 |
+| 把一个角色的动作交给另一个角色 | 在「制作 → 动作捕捉」中预览重定向，按需要启用父链方向修正和接地防滑，查看误差后另存动作。 |
+| 用输入控制特效和动作 | 在[粒子规则与交互状态图](docs/rd/STUDIO-RULES-085.md)里，把风向映射到雪粉偏移，连接待机、行走和挥手，再设置触发条件和持续时间。 |
+| 编排镜头并收回修改意见 | 在「制作 → 镜头与合成」安排多角色片段，交叠区自动过渡。通过[评审与版本对照](docs/rd/AUTHOR-085.md)逐帧批注、对比旧工程，或发出离线评审页并导入回评。 |
+| 交付前排查问题 | 在「制作 → 交付诊断」选择目标版本，按对象和轨道定位问题，重新链接素材，导出检查清单。 |
+| 让脚本参与制作 | 用 [Python 共享操作历史](docs/rd/SHARED-HISTORY-085.md)预演修改。查看画面、参数差异和校验结果后再批准，随时在编辑器里撤销。 |
+
+[![影舞 v0.8.5 雾屿工作区。雪夜邮局的骨骼、属性、层级与摄影表](docs/images/studio-085.png)](docs/images/studio-085.png)
+
+**验证范围**　124 组回归通过，另做了 102,400 步随机编辑。Spine 4.2 和 4.3 的二进制写出经过对应官方运行时读取。Godot 4.5.1 实机检查了 180 个烘焙帧。Unity 已通过独立 C# 测试，编辑器导入和着色器仍待实测。[完整验收报告](docs/rd/TEST-085.md) · [新版制作手册](docs/rd/RELEASE-085.md)
 
 ## v0.8.4 · 粒子
 
@@ -44,7 +66,9 @@
 | 网页互动展示 | 离线 HTML，包含原生工程和贴图，分享前请确认可公开这些内容 |
 | 带镜头和混音的成片 | WebM，或 PNG 序列与 WAV |
 
-[实时骨骼包](docs/rd/FX-RUNTIME-083.md)支持部分实时约束、粒子和拖尾。复杂约束仍可能使用采样，自定义贴图、材质和碰撞在原生运行时有近似或降级。需要完整外观时请用烘焙帧或离线 HTML。Godot 4.5.1 已实机验证，Unity 通过 C# 离线测试，编辑器内验收仍待完成。
+[实时骨骼包](docs/rd/RUNTIME-085.md)支持自制贴图、拖尾滚动、路径、滑块、分皮肤弹簧和组合条件转场。部分约束会回退到采样。需要保留粒子编程规则、碰撞或复杂混合时，建议导出烘焙帧或互动 HTML。已有匹配播放器的项目可以只导出骨架数据与纹理。
+
+[下载 Unity 与 Godot 验收示例](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Shadow-Dance-v0.8.5-Engine-QA.zip) · [查看运行时分发说明](docs/rd/RUNTIME-DISTRIBUTION-085.md)
 
 ## 从素材到动画
 
@@ -70,7 +94,7 @@
 
 ## Windows 便携版
 
-1. 下载 `Shadow-Dance-v0.8.4-Windows-x64.zip`，解压整个文件夹。
+1. 下载 [Shadow-Dance-v0.8.5-Windows-x64.zip](https://github.com/niladminnil/shadow-dance/releases/download/v0.8.5/Shadow-Dance-v0.8.5-Windows-x64.zip)，完整解压后打开 Windows-x64 文件夹。
 2. 双击 `Shadow Dance.exe`。保留同目录的三个 WebView2 DLL。便携版适用于 Windows 10 / 11 x64，桌面窗口需要 Microsoft Edge WebView2 Runtime。便携版未签名。
 3. 把素材拖入窗口，或从「文件」菜单打开模板。在顶栏点 🌐 切换语言，桌面版会记住所选语言。
 

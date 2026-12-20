@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { State } from '../src/editor/state.js'
 import { Timeline } from '../src/editor/timeline.js'
-import { curveChannels, keyRef, setHandle, curveSamples } from '../src/editor/curves.js'
+import { curveChannels, propertyTracks, keyRef, setHandle, curveSamples } from '../src/editor/curves.js'
 import { normalizeDoc, serializeDoc } from '../src/core/spine.js'
 import { sampleMulti } from '../src/core/skeleton.js'
 
@@ -15,6 +15,11 @@ const newDoc=()=>({skeleton:{spine:'4.2.0',fps:30},bones:[{name:'root'}],slots:[
   studioInputs:{A:[{time:0,value:0},{time:1,value:1}]},physics:{tail:{mix:[{time:0,value:.4}]}}}}})
 s.loadDoc(newDoc())
 const rows=s.timelineRows()
+const linked=propertyTracks({...s.doc.animations.walk.bones.root,translateX:[{time:1,value:2}]})
+assert.equal(linked.get('x').track,'translateX')
+assert.equal(linked.get('y').channel,1)
+assert.equal(linked.get('scaleY').track,'scaley')
+assert.ok(!linked.has('scaleX'))
 const all=curveChannels(rows)
 assert.equal(all.length,9)
 const [x,y]=all.filter(c=>c.row.track==='translate')

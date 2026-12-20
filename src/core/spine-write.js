@@ -15,13 +15,14 @@ const timeKey = k => ({ time: when(k) })
 const vector = (...names) => values => Object.fromEntries(names.map((name, i) => [name, values[i]]))
 const close = (a, b) => Math.abs(a - b) < 1e-9
 
-function context(version) {
+function context(version, trace) {
   const target = /^(3\.8|4\.[0123])(?:\.|$)/.exec(version)?.[1]
   if (!target) throw new RangeError('不支持的 Spine JSON 版本 ' + version + '，请选择 3.8、4.0、4.1、4.2 或 4.3')
   const dropped = new Set(), converted = new Set()
   return {
     modern: target !== '3.8', attachments: target >= '4.1', physics: target >= '4.2', v43: target === '4.3',
-    drop: message => dropped.add(message), convert: message => converted.add(message),
+    drop(message) { dropped.add(message); trace?.({code:'SPINE_OMIT',...this.ref,message}) },
+    convert(message) { converted.add(message); trace?.({code:'SPINE_CONVERT',...this.ref,message}) },
     report() {
       return {
         adapter: 'spine-json', version, dropped: [...dropped], converted: [...converted],
@@ -264,18 +265,22 @@ const properties = ['inertia','strength','damping','mass','wind','gravity','mix'
 function animation(anim, ctx, label, slots) {
   const out = {}
   for (const [name, tracks] of entries(anim.bones)) {
+    ctx.ref={animation:label,bone:name}
     const result = boneTracks(tracks, ctx, label + '.bones.' + name)
     if (Object.keys(result).length) put(child(out, 'bones'), name, result)
   }
   for (const [name, tracks] of entries(anim.slots)) {
+    ctx.ref={animation:label,slot:name}
     const result = slotTracks(tracks, slots.get(name), ctx, label + '.slots.' + name)
     if (Object.keys(result).length) put(child(out, 'slots'), name, result)
   }
   for (const [name, keys] of entries(anim.ik)) {
+    ctx.ref={animation:label,group:'ik',name}
     if (keys?.length) put(child(out, 'ik'), name, timeline(keys, ctx, label + '.ik.' + name,
       k => [k.mix ?? 1, k.softness ?? 0], ([mix, softness], k) => ({ mix, softness, ...pick(k, ['bendPositive','compress','stretch']) })))
   }
   for (const [name, keys] of entries(anim.transform)) {
+    ctx.ref={animation:label,group:'transform',name}
     if (ctx.excluded.has(name) || (ctx.v43 && !ctx.transforms.has(name))) {
       ctx.drop(label + '.transform.' + name + ' 缺少可导出的变换约束')
       continue
@@ -283,6 +288,7 @@ function animation(anim, ctx, label, slots) {
     if (keys?.length) put(child(out, 'transform'), name, mixTrack(keys, ctx, label + '.transform.' + name))
   }
   for (const [name, data] of entries(anim.paths || anim.path)) {
+    ctx.ref={animation:label,group:'paths',name}
     const tracks = Array.isArray(data) ? { position: data } : data, table = {}
     const path = label + '.path.' + name
     for (const field of ['position', 'spacing']) {
@@ -293,6 +299,7 @@ function animation(anim, ctx, label, slots) {
     if (Object.keys(table).length) put(child(out, 'path'), name, table)
   }
   for (const [name, tracks] of entries(anim.physics)) {
+    ctx.ref={animation:label,group:'physics',name}
     if (!ctx.physics) { ctx.drop(label + '.physics.' + name + ' 物理轨道需要 Spine 4.2'); continue }
     for (const [kind, keys] of entries(tracks)) {
       if (!keys?.length) continue
@@ -302,15 +309,18 @@ function animation(anim, ctx, label, slots) {
         : timeline(keys, ctx, path, k => [k.value ?? 0], vector('value'))
     }
   }
+  ctx.ref={animation:label}
   if (anim.color && ctx.v43) out.color = anim.color
   if (anim.color && !ctx.v43 && anim.color !== 'ffffffff') ctx.drop(label+' 动作颜色需要 Spine 4.3')
   for (const [name, tracks] of entries(anim.slider)) {
+    ctx.ref={animation:label,group:'slider',name}
     if (!ctx.v43 || !ctx.sliders.has(name)) { ctx.drop(label+'.slider.'+name+' 滑块轨需要有效的 Spine 4.3 滑块'); continue }
     for (const [field,keys] of entries(tracks)) {
       if (!['time','mix'].includes(field)) { ctx.drop(label+'.slider.'+name+' 未知属性 '+field); continue }
       if (keys?.length) child(child(out,'slider'),name)[field] = timeline(keys,ctx,label+'.slider.'+name+'.'+field,k=>[k.value ?? 1],vector('value'))
     }
   }
+  ctx.ref={animation:label}
   if (anim.drawOrderFolder?.length) {
     if (ctx.v43) out.drawOrderFolder = anim.drawOrderFolder.map(f=>({slots:f.slots.slice(),keys:f.keys.map(k=>({time:when(k),...pick(k,['offsets'])}))}))
     else ctx.drop(label+' 分组层序需要 Spine 4.3')
@@ -387,8 +397,8 @@ function attachment(at, name, ctx, label) {
   return out
 }
 
-function encode(doc, version) {
-  const ctx = context(version), meta = doc.skeleton || {}
+function encode(doc, version, trace) {
+  const ctx = context(version, trace), meta = doc.skeleton || {}
   ctx.excluded = new Set()
   ctx.transforms = new Set()
   ctx.sliders = new Set()
@@ -398,6 +408,7 @@ function encode(doc, version) {
   if (hasContent(doc.studio)) ctx.drop('studio 参数、驱动、状态、镜头与音频编排仅供影舞使用，不写出')
   const out = { skeleton, bones: [], slots: [], skins: [], events: {}, animations: {} }
   for (const b of doc.bones || []) {
+      ctx.ref={bone:b.name}
     const bone = pick(b, ['name','parent','skin','color'])
     for (const field of ['length','x','y','rotation','shearX','shearY']) if (b[field]) bone[field] = b[field]
     for (const field of ['scaleX','scaleY']) if (b[field] != null && b[field] !== 1) bone[field] = b[field]
@@ -410,6 +421,7 @@ function encode(doc, version) {
     out.bones.push(bone)
   }
   for (const s of doc.slots || []) {
+      ctx.ref={slot:s.name}
     const slot = pick(s, ['name','bone','attachment','color','dark','blend'])
     if (ctx.physics) Object.assign(slot, pick(s, ['visible']))
     else if (s.visible === false) ctx.drop('插槽可见性需要 Spine 4.2')
@@ -418,10 +430,12 @@ function encode(doc, version) {
   const common = ['name','order','bones','target','skin']
   if (doc.ik?.length) out.ik = doc.ik.map(c => pick(c, [...common,'mix','softness','bendPositive','compress','stretch','uniform']))
   for (const [i,c] of (doc.ik || []).entries()) if (c.scaleY === 'volume') {
+      ctx.ref={group:'ik',name:c.name}
     if (ctx.v43) out.ik[i].scaleY = c.scaleY
     else ctx.drop(c.name+' IK 保持面积需要 Spine 4.3')
   }
   for (const c of doc.slider || []) {
+      ctx.ref={group:'slider',name:c.name,bone:c.bone}
     if (!ctx.v43) { ctx.drop('slider.'+c.name+' 滑块需要 Spine 4.3'); continue }
     if (!Object.hasOwn(doc.animations || {},c.animation)) {ctx.drop('slider.'+c.name+' 动作不存在 '+c.animation);continue}
     ctx.sliders.add(c.name)
@@ -434,6 +448,7 @@ function encode(doc, version) {
     const path = kind === 'path'
     const fields = path ? ['positionMode','spacingMode','rotateMode','position','spacing'] : ['local','relative','x','y','scaleX','scaleY','shearY']
     out[kind] = doc[kind].filter(c=>{
+      ctx.ref={group:kind,name:c.name}
       if (path) return true
       if (!ctx.v43 && c.properties) {
         ctx.drop('transform.'+c.name+' 的属性映射需要 Spine 4.3')
@@ -444,6 +459,7 @@ function encode(doc, version) {
       return true
     }).map(c => {
       const label = kind + '.' + c.name
+      ctx.ref={group:kind,name:c.name}
       const item = pick(c, [...common,'rotation',...fields])
       if (!path && ctx.v43) Object.assign(item,pick(c,['properties','localSource','localTarget','clamp','additive']))
       if (!ctx.modern && item.spacingMode === 'proportional') {
@@ -455,6 +471,7 @@ function encode(doc, version) {
   }
   if (doc.physics?.length) {
     if (ctx.physics) out.physics = doc.physics.map(c => {
+      ctx.ref={group:'physics',name:c.name,bone:c.bone}
       const body = pick(c, ['name','bone','order','skin','x','y','rotate','scaleX','shearX','limit','fps',...properties,...properties.map(p => p + 'Global')])
       if (c.scaleY && c.scaleY !== 'none') {
         if (ctx.v43) body.scaleY = c.scaleY
@@ -467,19 +484,24 @@ function encode(doc, version) {
       return body
     })
     else {
-      ctx.drop('physics 物理约束需要 Spine 4.2')
+      for (const c of doc.physics) {
+        ctx.ref={group:'physics',name:c.name,bone:c.bone}
+        ctx.drop('physics 物理约束需要 Spine 4.2')
+      }
       // 删除物理约束后，旧运行时依次查找 0..N-1，必须消除执行顺序中的空洞。
       const constraints = ['ik','transform','path'].flatMap(kind => out[kind] || [])
       constraints.sort((a,b) => (a.order ?? 0) - (b.order ?? 0)).forEach((c,i) => { c.order = i })
     }
   }
   for (const s of doc.skins || []) {
+      ctx.ref={skin:s.name}
     const skin = { ...pick(s, ['name','bones','ik','transform','path']), attachments: {} }
     if (skin.transform) skin.transform = skin.transform.filter(n=>ctx.transforms.has(n))
     if (s.slider && ctx.v43) skin.slider = s.slider.filter(n=>ctx.sliders.has(n))
     if (ctx.physics) Object.assign(skin, pick(s, ['physics','color']))
     else if (s.physics?.length || s.color) ctx.drop(s.name + ' 皮肤颜色或物理绑定需要 Spine 4.2')
     for (const [slot, items] of entries(s.attachments)) for (const [name, at] of entries(items)) {
+      ctx.ref={skin:s.name,slot,attachment:name}
       const value = attachment(at, name, ctx, s.name + '/' + slot + '/' + name)
       if (value) put(child(skin.attachments, slot), name, value)
     }
@@ -552,8 +574,8 @@ function writeSpine43(out, ctx) {
   }
 }
 
-export function spineExportReport(doc, version = '4.2.0') {
-  return encode(doc, version).report
+export function spineExportReport(doc, version = '4.2.0', trace) {
+  return encode(doc, version, trace).report
 }
 
 export function serializeDoc(doc, opts = {}) {

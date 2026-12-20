@@ -1,3 +1,4 @@
+import {openDelivery,tr} from './delivery.js'
 import { Skeleton } from '../core/skeleton.js'
 import { Renderer } from '../render/renderer.js'
 import { MotionController } from '../core/controller.js'
@@ -268,22 +269,17 @@ export function createStudio(api) {
   }
   const game=(allSkins,diffFrames=false)=>exportFile('导出失败：',(s.projectName||'character')+(diffFrames?'-diff':allSkins?'-skins':'-game')+'.zip',
     'application/zip','.zip',()=>exportGamePack(s,offscreen(),{allSkins,diffFrames}))
-  const native=async engine=>{
-    const fx=s.doc.studio?.particles?.filter(p=>p.enabled!==false)
-    if(fx?.length){
-      const converted=[t('实时粒子与拖尾使用顶点颜色近似材质。原样播放请使用烘焙帧或 HTML。')]
-      const dropped=[]
-      for(const p of fx){
-        if(p.collision)dropped.push(p.name+' · '+t('地面碰撞'))
-        if(p.image||p.trailImage||p.layer==='slot'||p.halo||['multiply','screen'].includes(p.blend))
-          converted.push(p.name+' · '+t('纹理、柔光、复杂混合或插槽层级将简化'))
-      }
-      if(!await confirmReport(engine,{converted,dropped}))return
-    }
-    return exportFile('导出失败：',(s.projectName||'character')+'-'+engine+'-rig.zip','application/zip','.zip',async()=>{
-      if(engine==='Godot')return (await import('../core/godot-rig.js')).exportGodotRig(s)
-      return (await import('../core/unity-rig.js')).exportUnityRig(s)
-    })
+  const native=async(engine,dataOnly=false)=>{
+    const revision=s.revision
+    try{
+      const build=engine==='Godot'?(await import('../core/godot-rig.js')).exportGodotRig:(await import('../core/unity-rig.js')).exportUnityRig
+      const result=await build(s,{dataOnly})
+      const warnings=result.warnings.filter(x=>!x.startsWith('实时求解 '))
+      if(warnings.length&&!await confirmReport(engine,{warnings}))return
+      if(s.revision!==revision)throw Error('STALE_REVISION')
+      const suffix=dataOnly?'-data.zip':'-rig.zip'
+      return exportFile('导出失败：',(s.projectName||'character')+'-'+engine+suffix,'application/zip','.zip',async()=>result)
+    }catch(e){s.emit('toast',{type:'err',text:e.message})}
   }
   const interactive=()=>exportFile('导出失败：',(s.projectName||'character')+'-interactive.html','text/html','.html',async()=>{
     const {exportInteractive}=await import('./interactive-export.js')
@@ -312,7 +308,10 @@ export function createStudio(api) {
     menu:()=>[...[...tabs.keys()].map(title=>({label:t(title)+'…',action:()=>open(title)})),
       {label:t('Live2D 模型与动作…'),action:async()=>{try{const {openCubism}=await import('./cubism.js');await openCubism(api)}catch(e){s.emit('toast',{type:'err',text:e.message})}}},
       {sep:true},{label:(s.onion?'✓ ':'')+t('洋葱皮'),action:()=>{s.onion=!s.onion}},
-      {label:t('检查工程'),action:check}],
+      {label:t('检查工程'),action:check},
+      {label:'Python · '+tr('共享操作历史')+'…',action:async()=>{const {openShared}=await import('./shared-history.js');openShared(api)}},
+      {label:tr('评审与版本对照')+'…',action:async()=>{const {openReview}=await import('./review.js');openReview(api)}},
+      {label:tr('交付诊断')+'…',action:()=>openDelivery(api)}],
     exports:()=>[
       {label:'DragonBones JSON + PNG',action:dragonBones},
       {label:'Spriter SCML · PNG × FPS',action:baked},
@@ -321,6 +320,8 @@ export function createStudio(api) {
       {label:'Unity / Godot · '+t('游戏播放包'),action:()=>game(false)},
       {label:'Unity / Godot · '+t('游戏播放包')+' × '+s.doc.skins.length,action:()=>game(true),disabled:s.doc.skins.length<2},
       {label:'Unity / Godot · 皮肤逐帧差异图',action:()=>game(true,true),disabled:s.doc.skins.length<2},
+      {label:'Godot 4 · '+tr('仅骨架数据与纹理'),action:()=>native('Godot',true)},
+      {label:'Unity · '+tr('仅骨架数据与纹理'),action:()=>native('Unity',true)},
       {label:t('交互状态机')+'（含源工程） · HTML',action:interactive},
       {label:'Cubism · motion3.json',action:()=>cubism(false),disabled:!s.animName||!s.doc.studio?.inputs?.length},
       {label:'Cubism · exp3.json',action:()=>cubism(true),disabled:!s.doc.studio?.inputs?.length},

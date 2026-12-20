@@ -2,7 +2,9 @@ export const fxMotion=String.raw`
     [Serializable] public class FxPath { public double[] values; }
     [Serializable] public class FxProgram {
         public string clip;
-        public int bone;
+        public int bone,textureId,historyId;
+        public bool original,repeatU;
+        public double uvRepeat,uvSpeed;
         public bool instant,spark,behind,add,ribbon,detached,soft;
         public double originX,originY,start,stop,life,fade,wind,gravity,drag,sway,duration,taper,trailOpacity;
         public double noise,omega;
@@ -10,7 +12,7 @@ export const fxMotion=String.raw`
         public FxPath[] history;
     }
     public struct FxVertex {
-        public double x,y,r,g,b,a;
+        public double x,y,r,g,b,a,u,v;
     }
     // The same geometry builder is exercised by the offline .NET tests.
     public sealed class FxBatch {
@@ -88,10 +90,13 @@ export const fxMotion=String.raw`
             double cos=Math.Cos(angle)*size,sin=Math.Sin(angle)*size;
             int first=vertices.Count,n=f.outline.Length/2;
             var p=Tint(t,a);
-            p.x=x;p.y=y;
+            p.x=x;p.y=y;p.u=p.v=.5;
+            if (f.original) p.r=p.g=p.b=1;
             vertices.Add(p);
             if (f.soft) p.a=0;
             for (int j=0;j<n;j++) {
+                p.u=(j==1 || j==2)?1:0;
+                p.v=j<2?1:0;
                 p.x=x+cos*f.outline[j*2]-sin*f.outline[j*2+1];
                 p.y=y+sin*f.outline[j*2]+cos*f.outline[j*2+1];
                 vertices.Add(p);
@@ -115,6 +120,7 @@ export const fxMotion=String.raw`
             double t=(time-moment)/f.duration;
             var p=Tint(t,alpha*f.trailOpacity*(1-t*t));
             p.x=x;p.y=y;
+            p.u=t*f.uvRepeat+(time*f.uvSpeed)%1;
             centers.Add(p);
             widths.Add(Value(f.width,moment)*.5*Math.Max(0,1-t*f.taper));
         }
@@ -139,6 +145,7 @@ export const fxMotion=String.raw`
                 int j=vertices.Count;
                 var p=centers[i];
                 p.x-=nx*widths[i];p.y-=ny*widths[i];vertices.Add(p);
+                p.v=1;
                 p.x+=2*nx*widths[i];p.y+=2*ny*widths[i];vertices.Add(p);
                 if (i>0) {Triangle(j-2,j-1,j);Triangle(j,j-1,j+1);}
             }
@@ -151,7 +158,7 @@ export const fxMotion=String.raw`
             if (alpha<=0) return 0;
             multiplier=ColorAt(f.tint,time);
             pose=f.bone<0?new Matrix {a=1,d=1}:m.world[f.bone];
-            if (f.ribbon || f.detached) history=f.history[m.SkinIndex].values;
+            if (f.ribbon || f.detached) history=(f.historyId>0?m.rig.fx[f.historyId-1]:f).history[m.SkinIndex].values;
             int limit=Math.Min(1024,available);
             budget=limit;
             for (int i=0;budget>0 && i<f.burst.Length;i+=12) Spawn(f.burst,i);
@@ -174,7 +181,7 @@ export const fxPlayer=String.raw`
         if (rig.fx==null || rig.fx.Length==0) return;
         emitters=new View[rig.fx.Length];
         batch=new FxBatch();
-        var white=new Art {texture=-1};
+        var repeating=new Dictionary<int,Texture2D>();
         for(int i=0;i<emitters.Length;i++) {
             var go=Own(new GameObject("ShadowDance FX "+i));
             go.transform.SetParent(transform,false);go.layer=gameObject.layer;
@@ -182,7 +189,21 @@ export const fxPlayer=String.raw`
             mesh.MarkDynamic();
             go.AddComponent<MeshFilter>().sharedMesh=mesh;
             var renderer=go.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial=MaterialFor(white,rig.fx[i].add?"additive":"normal");
+            var f=rig.fx[i];
+            var art=new Art {texture=f.textureId-1};
+            var mat=MaterialFor(art,f.add?"additive":"normal");
+            if (f.repeatU && art.texture>=0) {
+                // Wrap only this sampler. Never alter a shared slot/sprite texture.
+                Texture2D tex;
+                if (!repeating.TryGetValue(art.texture,out tex)) {
+                    tex=Own(UnityEngine.Object.Instantiate(textures[art.texture]));
+                    tex.wrapModeU=TextureWrapMode.Repeat;
+                    repeating.Add(art.texture,tex);
+                }
+                mat=Own(new Material(mat));
+                mat.mainTexture=tex;
+            }
+            renderer.sharedMaterial=mat;
             emitters[i]=new View {mesh=mesh,renderer=renderer};
         }
     }
@@ -196,14 +217,16 @@ export const fxPlayer=String.raw`
             if (!particlesEnabled || !enabled || f.clip!=motion.Current.name) continue;
             budget-=batch.Sample(motion,f,budget);
             if (batch.indices.Count==0) continue;
-            croppedPoints.Clear();croppedColors.Clear();
+            croppedPoints.Clear();croppedColors.Clear();croppedUV.Clear();
             foreach (var p in batch.vertices) {
                 croppedPoints.Add(new Vector3((float)(p.x*scale),(float)(p.y*scale),0));
+                if (f.textureId>0) croppedUV.Add(new Vector2((float)p.u,(float)p.v));
                 croppedColors.Add(new Color((float)p.r,(float)p.g,(float)p.b,(float)p.a));
             }
             v.mesh.Clear();
             v.mesh.SetVertices(croppedPoints);
             v.mesh.SetColors(croppedColors);
+            if (f.textureId>0) v.mesh.SetUVs(0,croppedUV);
             v.mesh.SetTriangles(batch.indices,0);
             v.mesh.RecalculateBounds();
             v.renderer.sortingLayerName=sortingLayerName;

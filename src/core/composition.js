@@ -1,3 +1,4 @@
+import {layersAt} from './segments.js'
 import { Skeleton } from './skeleton.js'
 import { clamp, lerp } from './math.js'
 import { zip } from './zip.js'
@@ -71,17 +72,22 @@ export class Compositor {
       rig.setSkinLayers(node.skin ? [node.skin] : src.skel.skinLayers)
       this.rigs.set(key,rig)
     }
+    if (node.segments?.length) {
+      const layers=layersAt(node.segments,local,rig)
+      rig.applyAnimationLayers(layers)
+      return {rig,src,hidden:!layers.length}
+    }
     const time=local*number(node.speed,1)+number(node.offset)
     const duration=rig.animDuration(node.clip)
     rig.applyAnimationAtTime(node.clip,duration ? ((time%duration)+duration)%duration : 0)
     return {rig,src}
   }
   actor(node,local,camera,size) {
-    const {rig,src}=this.pose(node,local)
+    const {rig,src,hidden}=this.pose(node,local)
     const scale=clamp(number(node.scale,1),0.001,100)
     const cam={zoom:camera.zoom*scale,x:(camera.x-number(node.x))/scale,y:(camera.y-number(node.y))/scale}
     this.renderer.begin(cam,size,[0,0,0,0])
-    this.renderer.drawSkeleton(rig,src.assets,{hidden:src.hiddenSlots,meshFlipV:src.meshFlipV})
+    if (!hidden) this.renderer.drawSkeleton(rig,src.assets,{hidden:src.hiddenSlots,meshFlipV:src.meshFlipV})
     return this.renderer.canvas
   }
   frame(shots,time,canvas) {
@@ -118,8 +124,8 @@ export class Compositor {
           ctx.scale(n.scale||1,n.scale||1)
           drawLines(ctx,celAt(n,local)?.lines||[])
         } else {
+          const actor=shot.nodes.find(a=>a.name===n.follow && a.kind==='actor')
           if(!this.cloths.has(n)) {
-            const actor=shot.nodes.find(a=>a.name===n.follow && a.kind==='actor')
             if(n.follow && !actor) throw new Error('布料绑定角色已丢失')
             const anchor=t=>{
               if(!actor) return {x:n.x||0,y:n.y||0}
@@ -130,7 +136,8 @@ export class Compositor {
             }
             this.cloths.set(n,new Cloth(n,anchor))
           }
-          this.cloths.get(n).draw(ctx,local,this.state.assets.images.get(n.texture)?.image)
+          if(!actor?.segments?.length || actor.segments.some(x=>x.start<=local && local<x.start+x.length))
+            this.cloths.get(n).draw(ctx,local,this.state.assets.images.get(n.texture)?.image)
         }
       } else if (n.kind==='blend') {
         if (blends.includes(n.blend)) ctx.globalCompositeOperation=n.blend

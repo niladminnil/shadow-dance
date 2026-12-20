@@ -1,7 +1,11 @@
 // Version 2 stores local DOFs for live stacks. The renderer always receives
 // Godot coordinates. The kinematic pass uses the editor's +Y-up convention.
+import {pathIssue,pathRecord} from './unity-godot-path.js'
+import {godotPath} from './godot-rig-path.js'
+import {sliderIssue,sliderRecord,godotSlider} from './unity-godot-slider.js'
 import {liveTransform,transformRecord,transformMix} from './rig-transform.js'
-import {configureSprings,springFields,physicsSupported} from './rig-springs.js'
+import {springFields} from './rig-springs.js'
+import {nativeSprings,nativePhysicsSupported} from './unity-godot-springs.js'
 import {springSettings} from './motion.js'
 import {sampleMulti} from './skeleton.js'
 import {godotIK} from './godot-rig-ik.js'
@@ -11,21 +15,32 @@ import {godotPhysics} from './godot-rig-springs.js'
 const keyed=value=>Array.isArray(value)?value.length>0:value && typeof value==='object' && Object.values(value).some(keyed)
 const modernDoc=doc=>/^4\.3\b/.test(doc.skeleton?.spine)
 
-export function godotConstraints(sk) {
+export function godotConstraints(sk,layers=sk.skinOrder.map(n=>[n])) {
   const {doc}=sk
   if (!sk.constraints.length && !doc.physics?.length) return {mode:'none'}
   const fallback=reason=>({mode:'sampled',reason})
-  if (sk.constraints.some(c=>!['ik','transform'].includes(c.kind))) return fallback('路径或滑块约束')
+  const issue=sliderIssue(sk)||pathIssue(sk)
+  if (issue) return fallback(issue)
   if (sk.bones.some(b=>b.transform!=='normal' || b.skinRequired) ||
       Object.values(sk.animations).some(a=>Object.values(a.bones||{}).some(t=>keyed(t.inherit))))
     return fallback('皮肤限定骨骼或特殊继承')
   if (doc.studio?.drivers?.some(d=>!['x','y','rotation'].includes(d.field) || d.clip || d.source))
     return fallback('纠形或复杂驱动')
   if (!sk.transforms.every(liveTransform)) return fallback('不支持的变换空间或映射')
-  if (!physicsSupported(sk,doc)) return fallback('物理键或物理绑定')
+  if (!nativePhysicsSupported(sk,doc)) return fallback('物理键或物理绑定')
   const modern=modernDoc(doc)
-  const stack=[], ik=[], follows=[]
+  const stack=[], ik=[], follows=[], sliders=[], paths=[]
   for (const c of sk.constraints) {
+    if (c.kind==='path') {
+      stack.push(sk.iks.length+sk.sliders.length+paths.length)
+      paths.push(pathRecord(sk,c))
+      continue
+    }
+    if (c.kind==='slider') {
+      stack.push(sk.iks.length+sliders.length)
+      sliders.push(sliderRecord(sk,c,true))
+      continue
+    }
     if (c.kind==='transform') {
       stack.push(~follows.length)
       follows.push(transformRecord(c))
@@ -42,10 +57,10 @@ export function godotConstraints(sk) {
       uniform:c.setup.uniform,volume:c.data.scaleY==='volume',length:(second||first).length})
   }
   const rig={setup:[]}
-  configureSprings(sk,doc,rig)
+  nativeSprings(sk,doc,rig,layers)
   const springs=(rig.physics||[]).map(({global,channel,...body})=>body)
   const children=sk.bones.map(b=>b.children)
-  return {mode:'live',modern,ik,follows,springs,stack,children}
+  return {mode:'live',modern,ik,follows,springs,stack,children,...(sliders.length?{sliders}:{}),...(paths.length?{paths}:{})}
 }
 
 // Sample only animation inputs. No target or spring displacement is baked
@@ -54,6 +69,8 @@ export function constraintKeys(sk,anim,t,ordered) {
   const keys=[]
   for (const c of sk.constraints) {
     if (c.kind==='transform') keys.push(transformMix(c))
+    else if (c.kind==='path') keys.push([c.position,c.spacing,c.rotateMix,c.translateMix,c.translateMixY])
+    else if (c.kind==='slider') keys.push([c.time,c.mix])
     else keys.push([c.mix,c.softness,c.bendPositive?1:-1,c.compress?1:0,c.stretch?1:0])
   }
   for (const body of ordered) {
@@ -66,6 +83,7 @@ export function constraintKeys(sk,anim,t,ordered) {
 export const solver=`
 var _targets := {}
 var _wind := {}
+var _gravity := {}
 var _spring := {}
 var _local := []
 var _frames: Array[Transform2D] = []
@@ -94,6 +112,17 @@ func set_wind(label: String, value: float) -> bool:
 
 func clear_wind() -> void:
     _wind.clear()
+
+func set_gravity(label: String, value: float) -> bool:
+    if not is_finite(value): return false
+    for rec in data.constraints.get("springs",[]):
+        if label == rec.name:
+            _gravity[label] = value
+            return true
+    return false
+
+func clear_gravity() -> void:
+    _gravity.clear()
 
 static func _flip_y(m: Transform2D) -> Transform2D:
     return Transform2D(Vector2(m.x.x,-m.x.y),Vector2(-m.y.x,m.y.y),Vector2(m.origin.x,-m.origin.y))
@@ -183,18 +212,25 @@ func _kinematics(pose: Dictionary,t: float) -> void:
             k[6] = _short(rad_to_deg(m.y.angle())-90-k[2])
         _local[id] = k
         _compose(id)
+    var first_path: int = data.constraints.ik.size()+data.constraints.get("sliders",[]).size()
     for i in data.constraints.stack.size():
         var index := int(data.constraints.stack[i])
-        var count := 2 if index >= 0 else 6
+        var count := 5 if index >= first_path else (2 if index >= 0 else 6)
         var params := _params(pose,i,t,count)
         if w < 1:
             var prev := _params(old,i,at,count)
             for f in count: params[f] = lerpf(prev[f],params[f],w)
-        if index >= 0:
+        if index >= first_path:
+            _solve_path(data.constraints.paths[index-first_path],params)
+        elif index >= data.constraints.ik.size():
+            _slide(data.constraints.sliders[index-data.constraints.ik.size()],params)
+        elif index >= 0:
             _aim(data.constraints.ik[index],params)
         else:
             _follow(data.constraints.follows[~index],params)
 
+${godotPath}
+${godotSlider}
 ${godotIK}
 ${godotFollow}
 ${godotPhysics}
@@ -202,10 +238,9 @@ ${godotPhysics}
 func _constrain(pose: Dictionary) -> void:
     _local.resize(world.size())
     _frames.resize(world.size())
-    for i in data.constraints.springs.size():
-        _simulate(pose,i,data.constraints.springs[i])
+    _simulate(pose)
     _kinematics(pose,elapsed)
     for i in data.constraints.springs.size():
-        _apply_spring(pose,i,data.constraints.springs[i])
+        if _spring.has(i): _apply_spring(pose,i,data.constraints.springs[i])
     for i in world.size(): world[i] = _flip_y(_frames[i])
 `

@@ -1,3 +1,4 @@
+import { createWeightBrush, brushMeshes, brushPatch, brushText } from './weight-brush.js'
 // 骨匠 OSSA — 视口：渲染循环、骨骼叠加层、选择与变换操作
 import { RAD } from '../core/math.js'
 import { decodeMesh } from '../core/mesh.js'
@@ -73,6 +74,9 @@ export class Viewport {
       this.overlay.style.cursor = cleanPreview ? 'grab' : ''
       this.overlay.style.opacity = cleanPreview ? '0' : ''
     }
+    const showBrush = !cleanPreview && this.state.tool === 'weight'
+    if (showBrush && !this.weightBrush) this.weightBrush = createWeightBrush(this)
+    if (this.weightBrush && this.weightBrush.box.hidden === showBrush) this.weightBrush.box.hidden = !showBrush
     if (cleanPreview) this.clearOverlay()
     else this.drawOverlay(background)
   }
@@ -601,59 +605,66 @@ export class Viewport {
   }
 
   // ---------------------------------------------------------------- 权重刷
-  weightTargets(p) {
-    const t = this.deformTarget()
-    if (!t) return null
-    const sv = this.meshScreenVerts(t.slot, t.att)
-    if (!sv) return null
-    const R = 22
-    const out = []
-    for (let i = 0; i < sv.length; i++) {
-      const d = Math.hypot(sv[i].x - p.x, sv[i].y - p.y)
-      if (d <= R) out.push({ vi: i, strength: (1 - d / R) * (1 - d / R) })
-    }
-    return out.length ? { ...t, targets: out } : null
-  }
-
   startWeight(p, e) {
     if (e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) return previewWeightIsland(this, p)
     const s = this.state
-    // 没有选中网格时，点一下选中它
-    let target = this.deformTarget()
-    if (!target) {
+    const brush = this.weightBrush
+    if (!brush?.scope.size && !this.deformTarget()) {
       const hit = this.pickAttachment(p.x, p.y)
-      if (hit && hit.attachment && ['mesh', 'linkedmesh'].includes(hit.attachment.type)) {
-        s.selectSlot(hit.slot.name)
-        target = this.deformTarget()
-      }
+      if (hit?.attachment?.type === 'mesh') s.selectSlot(hit.slot.name)
     }
-    if (!target) { s.emit('toast', { text: t("权重工具：先选中一个网格插槽（或用选择工具点一下网格）"), type: 'err' }); return }
-    if (!s.sel.bone) {
+    const meshes = brushMeshes(s,brush,true)
+    if (!meshes.length) { s.emit('toast',{text:brushText('没有可刷的网格，请检查笔刷范围'), type:'err'}); return }
+    const mode = brush?.mode || 'paint'
+    if (mode === 'paint' && !s.sel.bone) {
       const b = this.pickBone(p.x, p.y)
       if (!b) { s.emit('toast', { text: t("权重工具：先在层级里选一根目标骨骼"), type: 'err' }); return }
       s.selectBone(b.name)
     }
-    const hit = this.weightTargets(p)
-    if (!hit) { s.emit('toast', { text: t("离网格顶点太远，靠近顶点再刷"), type: 'err' }); return }
-    s.beginEdit("刷权重")
-    const sign = e.altKey ? -1 : 1
-    s.paintWeights(target.slot.name, target.slot.attachmentName, hit.targets, s.sel.bone, sign * 0.35)
-    this.drag = { type: 'weight', slot: target.slot.name, att: target.slot.attachmentName }
-    s.emit('sel')
+    const bone = s.doc.bones.findIndex(b=>b.name===s.sel.bone)
+    this.drag = {type:'weight', meshes, mode, bone, radius:brush?.radius || 22, edited:false, doc:s.doc}
+    this.updateWeight(p,e,0.35)
   }
 
-  updateWeight(p, e) {
-    const s = this.state
-    if (!s.sel.bone) return
-    const hit = this.weightTargets(p)
-    if (!hit) return
-    const sign = e && e.altKey ? -1 : 1
-    s.paintWeights(hit.slot.name, hit.slot.attachmentName, hit.targets, s.sel.bone, sign * 0.12)
+  updateWeight(p,e,amount=0.12) {
+    const s = this.state, d = this.drag
+    if (d.doc !== s.doc) return
+    const patches = []
+    for (const {slot,att} of d.meshes) {
+      if (s.isSlotHidden(slot.name) || s.skel.currentAttachment(slot) !== att) continue
+      const sv = this.meshScreenVerts(slot,att)
+      if (!sv) continue
+      const targets = []
+      for (let vi=0; vi<sv.length; vi++) {
+        const r = Math.hypot(sv[vi].x-p.x,sv[vi].y-p.y)/d.radius
+        if (r<1) targets.push({vi,strength:(1-r)**2})
+      }
+      if (!targets.length) continue
+      const delta = e?.altKey ? -amount : amount
+      const patch = brushPatch(att,targets,d.mode,delta,s.skel.setupWorldByIndex,slot.boneIndex,d.bone)
+      if (patch) patches.push({att,data:patch.data})
+    }
+    if (!patches.length) return
+    if (!d.edited) { s.beginEdit('刷权重'); d.edited = true }
+    for (const {att,data} of patches) Object.assign(att,data)
+    if (d.mode === 'paint' || d.mode === 'smooth') {
+      s.skel.clearAttachmentCache()
+      s.applyPose()
+      s.emit('keys')
+    }
   }
 
   drawWeightHeat(ctx) {
-    const t = this.deformTarget()
-    if (!t) return
+    for (const m of brushMeshes(this.state,this.weightBrush)) this.drawMeshWeights(ctx,m)
+    ctx.save()
+    ctx.strokeStyle = this.tools.hover
+    ctx.beginPath()
+    ctx.arc(this.mouse.x,this.mouse.y,this.weightBrush?.radius || 22,0,Math.PI*2)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  drawMeshWeights(ctx,t) {
     const s = this.state
     const sv = this.meshScreenVerts(t.slot, t.att)
     if (!sv) return
@@ -661,6 +672,7 @@ export class Viewport {
     const att = s.meshAttachment(t.slot.name, t.slot.attachmentName)
     if (!att) return
     const mesh = decodeMesh(att)
+    const locks = new Set(att.locks || [])
     const marks = this.weightPreview?.att === att ? this.weightPreview.changed : null
     ctx.save()
     for (let i = 0; i < sv.length; i++) {
@@ -678,6 +690,12 @@ export class Viewport {
       ctx.strokeStyle = 'rgba(0,0,0,.5)'
       ctx.lineWidth = 1
       ctx.stroke()
+      if (locks.has(i)) {
+        ctx.fillStyle = '#152331'
+        ctx.fillRect(p.x-4,p.y-4,8,8)
+        ctx.strokeStyle = '#fff'
+        ctx.strokeRect(p.x-4,p.y-4,8,8)
+      }
       if (marks?.has(i)) {
         ctx.beginPath()
         ctx.arc(p.x, p.y, r + 3, 0, Math.PI * 2)
@@ -990,7 +1008,7 @@ export class Viewport {
       s.applyPose()
       s.emit('keys')
     } else if (d.type === 'weight') {
-      s.endEdit()
+      if (d.edited) s.endEdit()
       s.emit('sel')
     } else if (d.type === 'pan') {
       this.overlay.style.cursor = s.view.cleanPreview ? 'grab' : ''

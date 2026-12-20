@@ -1,4 +1,5 @@
 // Emitters are sampled from absolute clip time. No frame delta or shared random state.
+import { validFxRules, compileFxRules, modifyParticle } from './studio-rules.js'
 export const LIMITS={emitters:32,perEmitter:1024,particles:4096}
 export const particleBlends=['normal','additive','multiply','screen']
 export const lifeRanges={size:[0,4],speed:[0,4],spin:[-4,4],opacity:[0,1]}
@@ -255,6 +256,7 @@ export function normalizeEmitter(raw){
   const p={...base,...raw}
   for(const k in ranges)p[k]=clamp(p[k],...ranges[k],base[k])
   for(const k of ['color','endColor']) if(!/^#[\da-f]{6}$/i.test(p[k]))p[k]=base[k]
+  if(p.rules!=null&&!validFxRules(p.rules))delete p.rules
   if(p.curves!=null&&!validFxCurves(p.curves))delete p.curves
   if(p.lifeCurves!=null&&!validLifeCurves(p.lifeCurves))delete p.lifeCurves
   if(p.gradient!=null&&!validFxColors(p.gradient))delete p.gradient
@@ -361,7 +363,7 @@ export function sampleParticles(rig,items=rig.doc?.studio?.particles,usage) {
   const groups=[]
   if(!Array.isArray(items)||!items.length)return groups
   const now=clamp(rig.time,0,86400)
-  let budget=LIMITS.particles
+  let budget=LIMITS.particles, inputs
   const events=rig.animations?.[rig.animName]?.events
   for(const raw of items.slice(0,LIMITS.emitters)){
     if(!usage&&!budget&&!raw?.trailWidth&&!raw?.curves?.trailWidth)continue
@@ -373,6 +375,11 @@ export function sampleParticles(rig,items=rig.doc?.studio?.particles,usage) {
     if(!opacity)continue
     const colors=particleColors(p,now),curves=p.lifeCurves,w=p.noiseFrequency*2*Math.PI
     const list=[]
+    let ops
+    if (p.rules?.length) {
+      if(p.rules.some(r=>r.source==='input'))inputs ||= rig.sampleInputs?.() || rig.inputOverrides || {}
+      ops=compileFxRules(p.rules,now,rig.doc?.studio?.inputs,inputs)
+    }
     // Probe one extra valid birth to distinguish exact capacity from a dropped particle.
     const probe=usage&&!usage.truncated?1:0
     let quota=Math.min(budget,LIMITS.perEmitter)+probe
@@ -405,7 +412,11 @@ export function sampleParticles(rig,items=rig.doc?.studio?.particles,usage) {
       const rot=p.shape==='spark'?Math.atan2(m.c*Math.cos(theta)+m.d*Math.sin(theta),m.a*Math.cos(theta)+m.b*Math.sin(theta)):rnd()*Math.PI*2
       if(Number.isFinite(x+y+rot+size)&&alpha>.0001&&size>.001){
         const [r,g,b]=colorAt(colors,t)
-        list.push({x,y,size,angle:rot+p.spin*rad*travel(curves?.spin,age,life)*(.55+rnd()*.9),r,g,b,a:alpha})
+        const point={x,y,size,angle:rot+p.spin*rad*travel(curves?.spin,age,life)*(.55+rnd()*.9),r,g,b,a:alpha}
+        if(ops) {
+          modifyParticle(ops,point,t,hash((p.seed|0)^Math.imul(id,0x9e3779b1)^0xa582fd91))
+        }
+        if(point.a>.0001 && point.size>.001)list.push(point)
       }
     }
     if(p.burst){

@@ -1,3 +1,6 @@
+import {transitionData,transitionSource} from './unity-godot-transitions.js'
+import {pathData,pathSource} from './unity-rig-path.js'
+import {sliderData,sliderSource} from './unity-godot-slider.js'
 import {fxMotion} from './unity-rig-fx.js'
 import {physicsSource} from './unity-rig-physics.js'
 import {transformData,transformSource} from './unity-rig-transform.js'
@@ -13,6 +16,10 @@ namespace ShadowDance.RigRuntime {
         public bool hasDark, hasMasks, modern;
         public IK[] ik;
         public Follow[] follows;
+        public Slider[] sliders;
+        public PathSpec[] paths;
+        public ControlInput[] inputs;
+        public Transition[] transitions;
         public int[] stack;
         public Body[] physics;
         public string initialClip, initialSkin;
@@ -25,6 +32,9 @@ namespace ShadowDance.RigRuntime {
         public Clip[] clips;
         public FxProgram[] fx;
     }
+${transitionData}
+${pathData}
+${sliderData}
     [Serializable] public class Bone { public string name; public int parent; }
     [Serializable] public class Slot { public string name, attachment, blend; }
     [Serializable] public class Skin { public string name; public int[] items; }
@@ -40,6 +50,8 @@ namespace ShadowDance.RigRuntime {
 ${transformData}
     [Serializable] public class Body {
         public string name,scaleY;
+        public bool scoped;
+        public bool[] enabled;
         public int bone,channel;
         public double length,unit,step,massInverse,limit,x,y,rotate,shearX,scaleX;
     }
@@ -130,6 +142,7 @@ ${clippingSource}
         readonly int[] first,limit;
         readonly IkFlags[] flags;
         readonly Spring[] springs;
+        readonly SpringGroup[] groups;
         readonly string[] attachments;
         readonly Dictionary<string,int>[] choices;
         readonly Dictionary<string,int> boneIndices = new Dictionary<string,int>();
@@ -141,8 +154,14 @@ ${clippingSource}
         int revision;
 
         public Motion(Rig data) {
-            if (data==null || (data.schema<1 || data.schema>3)) throw new ArgumentException("Unsupported ShadowDance rig");
+            if (data==null || (data.schema<1 || data.schema>4)) throw new ArgumentException("Unsupported ShadowDance rig");
             rig=data;
+            if (rig.transitions!=null && rig.transitions.Length>0) held=new double[rig.transitions.Length];
+            if (rig.paths!=null && rig.paths.Length>0) {
+                int maximum=0;
+                foreach (var path in rig.paths) maximum=Math.Max(maximum,path.curves);
+                pathWork=new PathWork(maximum);
+            }
             if (rig.hasMasks) clipping=new Clipping();
             int n=data.bones.Length, count=data.slots.Length;
             for (int i=0;i<n;i++) boneIndices.Add(data.bones[i].name,i);
@@ -150,8 +169,16 @@ ${clippingSource}
             offsets=new double[n*3];
             if (rig.physics!=null && rig.physics.Length>0) {
                 springs=Array.ConvertAll(rig.physics,b=>new Spring(b));
+                var clocks=new Dictionary<double,SpringGroup>();
+                for (int i=0;i<springs.Length;i++) {
+                    var dt=springs[i].body.step;
+                    if (!clocks.ContainsKey(dt)) clocks.Add(dt,new SpringGroup());
+                    clocks[dt].members.Add(i);
+                }
+                groups=new SpringGroup[clocks.Count];
+                clocks.Values.CopyTo(groups,0);
             }
-            if (rig.schema==3 || springs!=null || rig.ik!=null && rig.ik.Length>0) {
+            if (rig.schema>=3 || springs!=null || rig.ik!=null && rig.ik.Length>0) {
                 local=new double[n*7];
                 first=new int[n]; limit=new int[n];
                 flags=new IkFlags[rig.ik==null?0:rig.ik.Length];
@@ -176,15 +203,18 @@ ${clippingSource}
         // Local translation in rig units, followed by a rotation in degrees around the joint.
         public void SetBone(string name,double dx,double dy,double degrees) {
             int i=boneIndices[name]*3;
+            inputsChanged=true;
             offsets[i]=dx; offsets[i+1]=dy; offsets[i+2]=degrees;
             Evaluate();
         }
-        public void ClearBones() { Array.Clear(offsets,0,offsets.Length); Evaluate(); }
+        public void ClearBones() { inputsChanged=true; Array.Clear(offsets,0,offsets.Length); Evaluate(); }
         public void SelectSkin(string name) {
             int index=Array.FindIndex(rig.skins,s=>s.name==name);
             if (index<0) throw new ArgumentException("Unknown skin: "+name);
             ResetPhysics();
             SkinIndex=index;
+            if (springs!=null) foreach (var spring in springs)
+                spring.active=!spring.body.scoped || spring.body.enabled[index];
             foreach (var map in choices) map.Clear();
             foreach (int id in rig.skins[index].items) {
                 Art item=rig.art[id];
@@ -201,6 +231,7 @@ ${clippingSource}
                 Array.Copy(corrections,previousCorrections,corrections.Length);
             }
             ResetPhysics();
+            ClearHolds();
             Current=clip; Loop=loop; Time=elapsed=0; start=true; revision++;
             Array.Clear(deforms,0,deforms.Length);
             foreach (var d in clip.deforms) deforms[d.art]=d;
@@ -213,12 +244,16 @@ ${clippingSource}
             if (Double.IsInfinity(seconds) || Double.IsNaN(seconds)) throw new ArgumentOutOfRangeException("seconds");
             Time=Math.Max(0,Math.Min(seconds,Current.duration));
             fade=0; start=false; revision++;
+            elapsed=Time; ClearHolds();
+            if (inputsChanged) ResetPhysics();
             Evaluate();
         }
         // Trigger the open-left, closed-right interval, including zero on entry.
         // A Play/Seek from inside a callback must take precedence over our remaining delta.
         public void Advance(double seconds) {
+            if (seconds==0) {CheckTransitions(0); return;}
             if (!(seconds>0) || Double.IsInfinity(seconds)) return;
+            double dt=seconds;
             int id=++revision;
             double end=Current.duration;
             if (Loop && end>0 && Time+seconds>=end) ResetPhysics();
@@ -255,7 +290,9 @@ ${clippingSource}
                 } while (seconds>0);
             }
             Evaluate();
+            CheckTransitions(dt);
         }
+${transitionSource}
 
         static double Lerp(double a,double b,double t) { return a+(b-a)*t; }
         static double Cubic(double t,double p,double a,double b,double q) {
@@ -295,6 +332,8 @@ ${clippingSource}
             }
             return lo-1;
         }
+${pathSource}
+${sliderSource}
         void Kinematics(double Time) {
             Array.Copy(rig.setup,pose,pose.Length);
             foreach (var track in Current.tracks) {
@@ -331,9 +370,12 @@ ${clippingSource}
                     if (key.time>Time && (float)key.time!=Time) break;
                     flags[key.index]=key;
                 }
-                if (rig.schema==3) {
+                if (rig.schema>=3) {
+                    int firstPath=flags.Length+(rig.sliders==null?0:rig.sliders.Length);
                     foreach (int index in rig.stack) {
-                        if (index>=0) SolveIK(rig.ik[index],flags[index]);
+                        if (index>=firstPath) SolvePath(rig.paths[index-firstPath]);
+                        else if (index>=flags.Length) SolveSlider(rig.sliders[index-flags.Length]);
+                        else if (index>=0) SolveIK(rig.ik[index],flags[index]);
                         else FollowTarget(rig.follows[~index]);
                     }
                 } else for (int i=0;i<flags.Length;i++) SolveIK(rig.ik[i],flags[i]);
@@ -358,9 +400,9 @@ ${clippingSource}
         }
 ${physicsSource}
         void Evaluate() {
-            if (springs!=null) for (int i=0;i<springs.Length;i++) springs[i].Advance(this,i);
+            if (groups!=null) foreach (var group in groups) group.Advance(this);
             Kinematics(Time);
-            if (springs!=null) foreach (var spring in springs) spring.Apply(this);
+            if (springs!=null) foreach (var spring in springs) if (spring.active) spring.Apply(this);
             for (int i=0;i<surfaces.Length;i++) { order[i]=i; attachments[i]=rig.slots[i].attachment; }
             foreach (var key in Current.orders) { if (key.time>Time && (float)key.time!=Time) break; Array.Copy(key.slots,order,order.Length); }
             foreach (var key in Current.switches) { if (key.time>Time && (float)key.time!=Time) break; attachments[key.slot]=key.name; }

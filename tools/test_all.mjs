@@ -28,6 +28,19 @@ run('主题色板、时间轴和视口缓存', node, ['tools/theme-canvas-test.m
 run('桌面外观持久化和多窗口同步', node, ['tools/desktop-preferences-test.mjs'])
 run('0.4.1 评估回归与对照', node, ['tools/review-041-regression.mjs'])
 run('Spine 4.2 / 4.3 SKEL 写出与边界拒绝',node,['tools/skel-write-test.mjs'])
+run('粒子规则与持续状态条件',node,['tools/studio-rules-test.mjs'])
+for(const args of [[],['--legacy'],['--skins'],['--legacy','--skins']]){
+  run('弹簧与混合频率 '+(args.join(' ')||'4.3'),node,['tools/rig-live-physics-test.mjs',...(process.env.OSSA_GODOT?[process.env.OSSA_GODOT]:[]),...args])
+}
+run('逐对象交付诊断与撤销',node,['tools/delivery-test.mjs'])
+run('独立分发许可完整性',node,['tools/runtime-license-test.mjs'])
+run('多角色镜头与片段混合',node,['tools/segment-test.mjs'])
+run('XY 变形与 FFD 回读',node,['tools/warp-test.mjs'])
+run('实时滑块与约束混排',node,['tools/rig-live-slider-test.mjs',...(process.env.OSSA_GODOT?[process.env.OSSA_GODOT]:[])])
+const gameEngine=process.env.OSSA_GODOT?[process.env.OSSA_GODOT]:[]
+run('实时路径与混排',node,['tools/rig-live-slider-test.mjs',...gameEngine,'--paths'])
+run('自制粒子、原色及拖尾',node,['tools/rig-fx-test.mjs',...gameEngine,'--textures','--capture'])
+run('游戏端组合条件与持续触发',node,['tools/rig-transition-test.mjs',...gameEngine])
 run('Spine 导出字段与姿态', node, ['tools/spine-export-regression.mjs'])
 run('音素与口型时间表',node,['tools/phoneme-test.mjs'])
 run('五方运行时与大工程对照证据校验',node,['tools/compare-verify.mjs'])
@@ -115,6 +128,11 @@ if (started.status === 0) {
 }
 
 if (process.env.OSSA_PLAYWRIGHT) {
+  run('实时粒子贴图逐像素验收',node,['tools/rig-fx-browser-test.mjs'])
+  run('离线评审与回传',node,['tools/review-browser-test.mjs'])
+  run('粒子编程、连线和断网互动',node,['tools/studio-rules-browser-test.mjs'])
+  run('Python 与编辑器历史、交付与分镜',node,['tools/shared-history-browser-test.mjs'])
+  run('二维变形编辑与烘焙',node,['tools/warp-browser-test.mjs'])
   run('主题选择器、语言、持久化与工程隔离',node,['tools/theme-browser-test.mjs'])
   run('工作区导航、搜索、浮动面板与快捷键',node,['tools/desk-usage-test.mjs'])
   run('大图异步编码和回退一致性',node,['tools/png-worker-test.mjs'])

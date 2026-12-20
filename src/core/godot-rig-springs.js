@@ -1,31 +1,54 @@
 export const godotPhysics=`
 # Every body reads the same kinematic pose (including live targets), never
 # a pose already displaced by another spring. Each uses its own tick clock.
-func _simulate(pose: Dictionary,index: int,body: Dictionary) -> void:
-    var dt := float(body.step)
+var _clocks := {}
+
+func _simulate(pose: Dictionary) -> void:
+    var bodies: Array = data.constraints.springs
+    if bodies.is_empty(): return
+    if _spring.is_empty():
+        _clocks.clear()
+        for i in bodies.size():
+            var body: Dictionary = bodies[i]
+            if body.get("scoped",false) and not body.enabled[skin_index]: continue
+            if not _clocks.has(body.step): _clocks[body.step]={"tick":-1,"members":[]}
+            _clocks[body.step].members.append(i)
+            _spring[i]={"pos":[0.0,0.0,0.0,0.0],"prior":[0.0,0.0,0.0,0.0],"vel":[0.0,0.0,0.0,0.0]}
     var modern: bool = data.constraints.modern
-    var end := floori(elapsed/dt+(1e-8 if modern else 1e-7))
-    var start := maxi(0,end-600)
-    var state: Dictionary = _spring.get(index,{})
-    if state.is_empty() or state.tick > end or state.tick < start:
-        state = {"tick":start-1,"pos":[0.0,0.0,0.0,0.0],"prior":[0.0,0.0,0.0,0.0],"vel":[0.0,0.0,0.0,0.0]}
-        _spring[index] = state
-    for tick in range(int(state.tick)+1,end+1):
-        var t := tick*dt
-        _kinematics(pose,t)
-        var target := _frames[int(body.bone)]
-        var reset := not state.has("last")
+    for clock in _clocks:
+        var group: Dictionary = _clocks[clock]
+        var dt := float(clock)
+        var end := floori(elapsed/dt+(1e-8 if modern else 1e-7))
+        var start := maxi(0,end-600)
+        if group.tick > end or group.tick < start:
+            group.tick=start-1
+            for i in group.members: _spring[i].erase("last")
+        for tick in range(int(group.tick)+1,end+1):
+            var t := tick*dt
+            _kinematics(pose,t)
+            for i in group.members:
+                _spring_tick(pose,i,bodies[i],modern,tick,t,dt)
+        group.tick=end
+
+func _spring_tick(pose: Dictionary,index: int,body: Dictionary,modern: bool,tick: int,t: float,dt: float) -> void:
+    var state: Dictionary = _spring[index]
+    var target := _frames[int(body.bone)]
+    var reset := not state.has("last")
+    if pose.has("resetTicks"):
+        for mark in pose.resetTicks[index]:
+            if tick==int(mark): reset=true
+    else:
         for time in pose.resets[index]:
             if time>(tick-1)*dt and time<=t: reset=true
-        if reset:
-            state.pos.fill(0.0)
-            state.prior.fill(0.0)
-            state.vel.fill(0.0)
-        else:
-            var cfg := _params(pose,data.constraints.stack.size()+index,t,7)
-            _step_spring(body,state,target,cfg,modern,dt)
-        state.last=target
-        state.tick=tick
+    if reset:
+        state.pos.fill(0.0)
+        state.prior.fill(0.0)
+        state.vel.fill(0.0)
+    else:
+        var cfg := _params(pose,data.constraints.stack.size()+index,t,7)
+        _step_spring(body,state,target,cfg,modern,dt)
+    state.last=target
+    state.tick=tick
 
 func _step_spring(body: Dictionary,state: Dictionary,target: Transform2D,cfg: Array,modern: bool,dt: float) -> void:
     var cap := Vector2.ONE*float(body.limit)*dt
@@ -38,7 +61,7 @@ func _step_spring(body: Dictionary,state: Dictionary,target: Transform2D,cfg: Ar
     var decay := pow(clampf(cfg[2],0,1),60*dt)
     var factor := dt*(float(body.massInverse) if body.massInverse>=0 else 1.0/maxf(0.01,cfg[3]))
     var wind := float(_wind.get(body.name,cfg[4]))
-    var gravity := float(cfg[5])
+    var gravity := float(_gravity.get(body.name,cfg[5]))
     var unit := float(body.unit)
     var force := [wind*unit,-gravity*unit,wind*unit,-gravity*unit]
     var drift := [base.x,base.y,tip.x,tip.y]

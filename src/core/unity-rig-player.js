@@ -107,8 +107,15 @@ ${fxPlayer}
     public void SelectSkin(string name) { Initialize(); motion.SelectSkin(name); Draw(); }
     public void SetBone(string name,double dx,double dy,double degrees) { Initialize(); motion.SetBone(name,dx,dy,degrees); Draw(); }
     public void ClearBones() { Initialize(); motion.ClearBones(); Draw(); }
+    public bool SetWind(string name,double value) { Initialize(); return motion.SetWind(name,value); }
+    public bool SetGravity(string name,double value) { Initialize(); return motion.SetGravity(name,value); }
+    public void ClearWind() { Initialize(); motion.ClearWind(); }
+    public void ClearGravity() { Initialize(); motion.ClearGravity(); }
     public void Seek(double seconds) { Initialize(); motion.Seek(seconds); Draw(); }
-    public void Advance(double seconds) { Initialize(); motion.Advance(seconds); Draw(); }
+    public bool autoTransitions;
+    public bool SetInput(string name,double value) { Initialize(); return motion.SetInput(name,value); }
+    public void ClearInputs() { Initialize(); motion.ClearInputs(); }
+    public void Advance(double seconds) { Initialize(); motion.AutoTransitions=autoTransitions; motion.Advance(seconds); Draw(); }
     public void Draw() {
         double scale=1/Math.Max(0.0001,pixelsPerUnit);
         for (int i=0;i<views.Length;i++) {

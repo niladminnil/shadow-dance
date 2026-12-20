@@ -1,3 +1,5 @@
+import { brushPatch, weightGeometry } from './weight-brush.js'
+import { sharedOrAnimated } from './weight-island.js'
 // 骨匠 OSSA — 编辑器状态、撤销、关键帧读写
 import { retargetStudio } from '../core/controller.js'
 import { createEmptyDoc, normalizeDoc, cloneDoc, animationDuration } from '../core/spine.js'
@@ -93,6 +95,14 @@ export class State {
 
   retargetStudio(kind, oldName, newName) {
     retargetStudio(this.doc, kind, oldName, newName)
+    const notes=this.doc.__editor?.review?.notes
+    if (Array.isArray(notes) && (kind==='anim' || kind==='bone')) {
+      const key=kind==='anim' ? 'animation' : 'bone'
+      for (const note of notes) if (note?.[key]===oldName) {
+        if (newName) note[key]=newName
+        else note.detached=true
+      }
+    }
     if (kind==='slot') {
       for (const anim of Object.values(this.doc.animations)) {
         if (!anim.drawOrderFolder) continue
@@ -137,6 +147,7 @@ export class State {
     const nextSkeleton = new Skeleton(nextDoc)
     const hiddenSlots = new Set(opts.hiddenSlots || [])
     this.doc = nextDoc
+    this.emit('project-opened')
     this.snapshotDir=null
     this.assets = assets || new Assets()
     this.animName = typeof opts.initialAnimation === 'string' && Object.hasOwn(this.doc.animations, opts.initialAnimation)
@@ -1029,7 +1040,10 @@ export class State {
     if (!target) return
     this.beginEdit('删除附件')
     delete target.skin.attachments[slotName][attName]
+    const removed = m => m?.slot===slotName && m.skin===target.skinName && m.attachment===attName
+    if (Array.isArray(this.doc.studio?.warps)) this.doc.studio.warps=this.doc.studio.warps.filter(m=>!removed(m))
     for (const anim of Object.values(this.doc.animations || {})) {
+      if (removed(anim.__editor?.warpBaked)) delete anim.__editor.warpBaked
       for (const table of [anim.deform, anim.attachments]) {
         const attachments = table?.[target.skinName]?.[slotName]
         if (attachments) delete attachments[attName]
@@ -1086,60 +1100,18 @@ export class State {
    * 自动把未加权网格转成加权（先 100% 绑到插槽骨骼）。
    */
   paintWeights(slotName, attName, targets, boneName, delta) {
-    const att = this.meshAttachment(slotName, attName)
-    if (!att || att.type !== 'mesh') return 0
+    const source = this.attachmentTarget(slotName,attName)
+    if (!source || source.att.type !== 'mesh' || sharedOrAnimated(this.doc,source.skinName,slotName,source.name)) return 0
     const slot = this.skel.slotByName.get(slotName)
-    if (!slot) return 0
-    const boneIdx = this.doc.bones.findIndex((b) => b.name === boneName)
-    if (boneIdx < 0) return 0
-    const baseIdx = this.doc.bones.findIndex((b) => b.name === (slot.bone ? slot.bone.name : ''))
-    const mesh = decodeMesh(att)
-    const world = this.skel.setupWorldByIndex
-    if (!mesh.weighted) {
-      // Preserve *all* unpainted vertices when the first stroke changes the encoding.
-      for (const v of mesh.verts) v.infl = [{ boneIndex: baseIdx, x: v.x, y: v.y, w: 1 }]
-      mesh.weighted = true
-    }
-    let changed = 0
-    for (const t of targets) {
-      const vi = t.vi
-      const v = mesh.verts[vi]
-      if (!v || att.locks?.includes(vi)) continue
-      const P = vertexSetupWorld(mesh, vi, world, baseIdx)
-      const infl = v.infl
-      let f = infl.find((x) => x.boneIndex === boneIdx)
-      if (!f) {
-        if (delta <= 0) continue
-        f = { boneIndex: boneIdx, x: 0, y: 0, w: 0 }
-        infl.push(f)
-      }
-      f.w = Math.max(0, Math.min(1, f.w + delta * (t.strength == null ? 1 : t.strength)))
-      // 清掉 0 权重（至少留一个）
-      for (let i = infl.length - 1; i >= 0; i--) {
-        if (infl[i].w <= 1e-5 && infl.length > 1) infl.splice(i, 1)
-      }
-      let total = infl.reduce((a, b) => a + b.w, 0)
-      if (total <= 1e-6) {
-        infl.length = 0
-        infl.push({ boneIndex: boneIdx, x: 0, y: 0, w: 1 })
-        total = 1
-      }
-      for (const x of infl) {
-        x.w = x.w / total
-        const l = worldToBoneLocal(world, x.boneIndex, P)
-        x.x = l.x; x.y = l.y
-      }
-      changed++
-    }
-    if (changed) {
-      mesh.weighted = true
-      encodeMesh(att, mesh)
-      this.dirty = true
-      this.skel.clearAttachmentCache()
-      this.applyPose()
-      this.emit('keys')
-    }
-    return changed
+    const bone = this.doc.bones.findIndex(b => b.name === boneName)
+    const patch = brushPatch(source.att,targets,'paint',delta,this.skel.setupWorldByIndex,slot.boneIndex,bone)
+    if (!patch) return 0
+    Object.assign(source.att,patch.data)
+    this.dirty = true
+    this.skel.clearAttachmentCache()
+    this.applyPose()
+    this.emit('keys')
+    return patch.count
   }
 
   /** 把网格顶点全部绑到某根骨骼（权重 1） */
@@ -1269,7 +1241,10 @@ export class State {
 
   /** 权重平滑（拉普拉斯）：沿网格邻接平均，重新归一化，保持当前世界位置 */
   smoothWeights(slotName, attName, opts = {}) {
-    const att = this.meshAttachment(slotName, attName)
+    const source = this.attachmentTarget(slotName,attName)
+    if (!source || sharedOrAnimated(this.doc,source.skinName,slotName,source.name)) return null
+    const att = source.att
+    const locks = new Set(att?.locks || [])
     if (!att || att.type !== 'mesh') return null
     const slot = this.skel.slotByName.get(slotName)
     if (!slot) return null
@@ -1300,7 +1275,7 @@ export class State {
       const next = W.map((m) => new Map(m))
       for (let vi = 0; vi < n; vi++) {
         const neighbors = adj[vi]
-        if (!neighbors.size) continue
+        if (locks.has(vi) || !neighbors.size) continue
         const bones = new Map()
         for (const nb of neighbors) for (const [b, w] of W[nb]) bones.set(b, (bones.get(b) || 0) + w / neighbors.size)
         const out = new Map()
@@ -1316,6 +1291,7 @@ export class State {
     // 只保留最多 4 个影响并归一化
     let changed = 0
     for (let vi = 0; vi < n; vi++) {
+      if (locks.has(vi) || !adj[vi].size) continue
       const P = vertexSetupWorld(mesh, vi, world, baseIdx)
       const list = [...W[vi].entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).filter(([, w]) => w > 1e-4)
       const total = list.reduce((a, [, w]) => a + w, 0) || 1
@@ -1325,11 +1301,14 @@ export class State {
       })
       changed++
     }
-    encodeMesh(att, mesh)
+    if (!changed) return { changed:0,iterations:iters,strength }
+    this.beginEdit('平滑权重')
+    Object.assign(att,weightGeometry(mesh))
     this.skel.clearAttachmentCache()
     this.applyPose()
     this.dirty = true
     this.emit('keys')
+    this.endEdit()
     return { changed, iterations: iters, strength }
   }
 
@@ -1829,9 +1808,9 @@ export class State {
   // ---------------------------------------------------------------- 时间轴行
   pathStatus(attachment) { return this.skel.pathStatus(attachment, t) }
 
-  timelineRows({ allBones = false } = {}) {
+  timelineRows({ allBones = false, animation = this.animName } = {}) {
     const rows = []
-    const anim = this.doc.animations[this.animName]
+    const anim = this.doc.animations[animation]
     if (!anim) return rows
     const boneTracks = anim.bones || {}
     const names = !allBones && this.sel.bone && boneTracks[this.sel.bone] ? [this.sel.bone] : Object.keys(boneTracks)

@@ -132,6 +132,79 @@ try {
   await overlay.click({position:vertex,modifiers:['Alt']})
   assert.equal((await weights())[0].length,1)
   assert.equal(await undo(),2)
+  for (const theme of ['atelier','aurora']) {
+    const started = performance.now()
+    const p = await page.evaluate(theme=>{
+      document.documentElement.dataset.theme = theme
+      const s = OSSA.state
+      const mesh = {type:'mesh', path:'unused', locks:[1], uvs:[0,0,0,1,1,1],
+        triangles:[0,1,2],vertices:[20,0,20.0123456789,50,70,50]}
+      const names = ['a','b','c','hidden','ffd']
+      const attachments = Object.fromEntries(names.map(n=>[n,{art:structuredClone(mesh)}]))
+      s.loadDoc({bones:[{name:'root'},{name:'arm',parent:'root',x:29,y:8,rotation:24,length:60}],
+        slots:names.map(name=>({name,bone:'root',attachment:'art'})),skins:[{name:'default',attachments}],
+        animations:{walk:{deform:{default:{ffd:{art:[{time:0,vertices:[2,1]}]}}}}}},
+        s.assets,{noUndo:true,hiddenSlots:['hidden']})
+      s.selectSlot('a')
+      s.selectBone('arm')
+      s.tool = 'weight'
+      s.cam = {x:0,y:0,zoom:1}
+      OSSA.viewport.draw()
+      return [OSSA.viewport.w2s(20,0), OSSA.viewport.w2s(70,50)]
+    },theme)
+    const before = await doc()
+    const brush = page.locator('.weight-brush')
+    await brush.locator('summary').click()
+    const checks = brush.locator('input[type=checkbox]')
+    await checks.nth(3).waitFor()
+    assert.equal(await checks.count(),4)
+    assert.equal(await checks.nth(3).isDisabled(),true)
+    await checks.nth(0).check()
+    await checks.nth(1).check()
+    await brush.locator('summary').click()
+    const bounds = await overlay.boundingBox()
+    const point = p[0]
+    await page.mouse.move(bounds.x + point.x, bounds.y + point.y)
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + point.x + 10, bounds.y + point.y, {steps:5})
+    await page.mouse.up()
+    assert.equal(await undo(),1)
+    const after = await doc()
+    const meshes = JSON.parse(after).skins[0].attachments
+    assert.deepEqual(meshes.a,meshes.b)
+    assert.equal(meshes.a.art.bones[0],2)
+    assert.equal(meshes.a.art.vertices[6],20.0123456789)
+    for (const n of ['c','hidden','ffd']) assert.deepEqual(meshes[n],JSON.parse(before).skins[0].attachments[n])
+    await page.evaluate(()=>OSSA.state.undo())
+    assert.equal(await doc(),before)
+    await page.evaluate(()=>OSSA.state.redo())
+    assert.equal(await doc(),after)
+    const stroke = async (mode,position) => {
+      await brush.locator('summary').click()
+      await brush.locator('select').selectOption(mode)
+      await brush.locator('summary').click()
+      await overlay.click({position})
+    }
+    await stroke('lock',p[1])
+    const locked = await doc()
+    for (const n of ['a','b']) assert.deepEqual(JSON.parse(locked).skins[0].attachments[n].art.locks,[1,2])
+    await stroke('smooth',p[1])
+    assert.equal(await doc(),locked)
+    assert.equal(await undo(),2,'locked no-op should not affect history')
+    await stroke('unlock',p[1])
+    await stroke('smooth',p[1])
+    const softened = JSON.parse(await doc()).skins[0].attachments
+    assert.deepEqual(softened.a,softened.b)
+    assert.equal(softened.a.art.bones[5],2)
+    assert.equal(softened.a.art.vertices[6],20.0123456789)
+    assert.equal(await undo(),4)
+    const prior = await doc()
+    await page.evaluate(()=>OSSA.state.smoothWeights('a','art'))
+    assert.equal(JSON.parse(await doc()).skins[0].attachments.a.art.vertices[6],20.0123456789)
+    await page.evaluate(()=>OSSA.state.undo())
+    assert.equal(await doc(),prior)
+    console.log('PASS',theme,'joint paint, lock, unlock, smooth, hidden, FFD, full precision, atomic undo/redo',Math.round(performance.now()-started),'ms')
+  }
   assert.deepEqual(errors,[])
   console.log('PASS Shift + click, preview/cancel, locks, disconnected mesh, pose, undo/redo, stale target, FFD, shared mesh, brush and Alt')
 } finally {

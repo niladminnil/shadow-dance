@@ -93,3 +93,60 @@ for(let n=0;n<=120;n++) {
   assert.ok(receiver.bones.every(b=>[b.world.a,b.world.b,b.world.c,b.world.d,b.world.x,b.world.y].every(Number.isFinite)))
 }
 console.log('PASS CC0 paper-robot → tide-lantern',JSON.stringify(result.report))
+
+// The source ankle is stationary. A longer target foot doubles its negative
+// translation, producing 10 units of unwanted endpoint motion.
+const walker=normalizeDoc({bones:[{name:'root'},{name:'leftFoot',parent:'root',length:10,y:-50}],
+  skeleton:{height:100},animations:{walk:{bones:{
+    root:{translate:[{x:0},{time:1,x:10}]},leftFoot:{translate:[{x:0},{time:1,x:-10}]}}}}})
+const other=normalizeDoc({bones:[{name:'root'},{name:'L_ankle',parent:'root',length:20,y:-80}],
+  skeleton:{height:100}})
+const snapshot=structuredClone([walker,other])
+const transfer={animation:'walk',mapping:{leftFoot:'L_ankle'},feet:{leftFoot:'L_ankle'},sampleFps:60}
+const locked=retargetAnimation(walker,other,transfer)
+assert.deepEqual([walker,other],snapshot)
+assert.equal(locked.report.contact.contactSamples,61)
+close(locked.report.contact.before.max,10)
+close(locked.report.contact.after.max,0)
+assert.equal(locked.report.contact.applied,true)
+assert.equal(locked.report.keys,63)
+const player=new Skeleton({...other,animations:{locked:locked.animation}})
+for(let i=0;i<=120;i++){
+  player.applyAnimationAtTime('locked',i/120)
+  close(player.bones[1].world.x,0)
+  close(player.bones[1].world.y,-80)
+}
+const lift=structuredClone(walker)
+lift.animations.walk.bones.leftFoot.translate=[{x:0},{time:.5,x:-5},{time:1,x:-5,y:40}]
+const lifted=retargetAnimation(lift,other,transfer)
+const rootKeys=lifted.animation.bones.root.translate
+assert.equal(lifted.report.contact.contactSamples,31)
+close(rootKeys[30].x,10)
+assert.ok(rootKeys[31].x>9 && rootKeys[31].x<10.2,'no single-frame snap on lift-off')
+close(rootKeys[36].x,6)
+const both=structuredClone(walker),pairRig=structuredClone(other)
+both.bones.push({...both.bones[1],name:'rightFoot'})
+pairRig.bones.push({...pairRig.bones[1],name:'R_ankle',length:15})
+both.animations.walk.bones.rightFoot=structuredClone(both.animations.walk.bones.leftFoot)
+const stance=retargetAnimation(both,pairRig,{...transfer,mapping:{...transfer.mapping,rightFoot:'R_ankle'},feet:{...transfer.feet,rightFoot:'R_ankle'}})
+assert.equal(stance.report.contact.windows.length,2)
+close(stance.report.contact.after.max,2.5)
+const moving=structuredClone(walker)
+moving.animations.walk.bones.leftFoot.translate.at(-1).x=0
+const untouched=retargetAnimation(moving,other,transfer)
+assert.equal(untouched.report.contact.contactSamples,0)
+assert.equal(untouched.animation.bones.root.translate.length,2)
+assert.throws(()=>retargetAnimation(walker,other,{...transfer,feet:{foo:'bar'}}),/支撑脚/)
+assert.throws(()=>retargetAnimation(walker,other,{...transfer,sampleFps:0}),/采样率/)
+const curved=structuredClone(walker)
+curved.animations.walk.bones.root.translate[0].curve='stepped'
+assert.throws(()=>retargetAnimation(curved,other,transfer),/线性根位移/)
+const linked=normalizeDoc({bones:[{name:'root'},{name:'arm',parent:'root',rotation:20}],
+  animations:{pose:{bones:{root:{rotate:[{angle:0},{time:1,angle:60}]},arm:{rotate:[{angle:0},{time:1,angle:70}]}}}}})
+const mirrored=normalizeDoc({bones:[{name:'root'},{name:'extra',parent:'root',scaleX:-2,scaleY:.5,rotation:30},
+  {name:'arm',parent:'extra',rotation:60}]})
+const matched=retargetAnimation(linked,mirrored,{animation:'pose',worldRotation:true,sampleFps:60})
+assert.ok(matched.report.worldRotation.before.rms>10)
+assert.ok(matched.report.worldRotation.after.max<1e-6)
+assert.equal(matched.report.keys,122)
+console.log('PASS sampled parent transforms and grounded foot',matched.report.worldRotation,locked.report.contact)

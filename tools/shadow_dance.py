@@ -55,10 +55,18 @@ class ShadowDance:
             script.write_text(json.dumps(batch, allow_nan=False), encoding="utf-8")
             return self._call("batch", "--file", str(script), txn=txn)[0]["result"]
 
-    def preview(self, commands, checks):
+    def preview(self, commands, checks, *, adjust=None):
         """Run dependent edits together without changing the session."""
         request = {"commands": list(commands), "checks": list(checks)}
+        if adjust is not None:
+            request["adjust"] = adjust
         report = self._workflow(request, preview=True)
+        correction = report["result"].get("adjustment")
+        if correction:
+            request = json.loads(json.dumps(request))
+            step = request["commands"][correction["step"]]
+            step["args"][correction["field"]] = correction["value"]
+        request.pop("adjust", None)
         frames = report["result"]["frames"]
         request["expectedHash"] = report["contentHash"]
         request["checks"] = [dict(check, pixelHash=frame["pixelHash"])
@@ -112,6 +120,67 @@ class ShadowDance:
             if change["contentHashAfter"] != plan.before:
                 raise EditError("Latest history entry differs from this batch")
         return change
+
+
+class EditorSession:
+    """Artist-approved edits on the open GUI document. One producer per session."""
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.session = self.info()["session"]
+
+    def info(self):
+        data = json.loads((self.folder / "session.json").read_text(encoding="utf-8"))
+        if data.get("format") != "shadow-history/1":
+            raise EditError("Unsupported session")
+        if getattr(self, "session", data["session"]) != data["session"]:
+            raise EditError("Session changed")
+        return data
+
+    def propose(self, commands=(), checks=(), *, adjust=None, action="edit", revision=None, output=None):
+        """Send one proposal or write it for manual import. No edits until approval."""
+        import uuid
+        if action not in ("edit", "undo", "redo"):
+            raise EditError("Unknown operation")
+        info = self.info()
+        token = uuid.uuid4().hex
+        request = dict(id=token, session=self.session, action=action, adjust=adjust,
+                       revision=info["revision"] if revision is None else revision,
+                       commands=list(commands), checks=list(checks))
+        raw = json.dumps(request, allow_nan=False, ensure_ascii=False)
+        if len(raw.encode()) > 2097152:
+            raise EditError("Maximum request size is 2 MiB")
+        if output:
+            with Path(output).open("x", encoding="utf-8") as file:
+                file.write(raw)
+        else:
+            target = self.folder / "request.json"
+            if target.exists():
+                old = json.loads(target.read_text(encoding="utf-8"))
+                if not (self.folder / ("reply-" + old["id"] + ".json")).is_file():
+                    raise EditError("Previous proposal is still pending")
+            temp = self.folder / (token + ".tmp")
+            with temp.open("x", encoding="utf-8") as file:
+                file.write(raw)
+            os.replace(temp, target)
+        return token
+
+    def wait(self, token, timeout=90):
+        """Timeout leaves a proposal pending. A closed dialog needs a new session."""
+        import time
+        import re
+        if not re.fullmatch("[0-9a-f]{32}", token):
+            raise EditError("Invalid proposal id")
+        file = self.folder / ("reply-" + token + ".json")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if file.is_file() and file.stat().st_size:
+                result = json.loads(file.read_text(encoding="utf-8"))
+                if result.get("id") != token:
+                    raise EditError("Unexpected reply")
+                return result
+            time.sleep(.2)
+        raise TimeoutError("Pending approval or editor session closed")
 
 
 if __name__ == "__main__":
